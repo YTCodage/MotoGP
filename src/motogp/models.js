@@ -1,10 +1,54 @@
-// Création procédurale 3D de motos et pilotes MotoGP officiels
+// Création procédurale de prototypes MotoGP, pilotes, liveries et pneus adaptés à la météo.
 import * as THREE from 'three';
 
-export function createMotoGPBike(team, isPlayer = false) {
+export function getTireTypeForWeather(weather = {}, preferred = 'auto') {
+  if (preferred === 'slick' || preferred === 'rain') return preferred;
+  return weather.rain ? 'rain' : 'slick';
+}
+
+export function buildRainTreadGeometry(majorRadius, tubeRadius, grooveCount = 24) {
+  const positions = [];
+  const segments = 14;
+  const halfGrooveWidth = 0.012;
+  const phiStart = -1.08;
+  const phiEnd = 1.08;
+  const liftedTubeRadius = tubeRadius + 0.0015;
+  const groovePoint = (theta, phi) => {
+    const radius = majorRadius + liftedTubeRadius * Math.cos(phi);
+    return [radius * Math.cos(theta), radius * Math.sin(theta), liftedTubeRadius * Math.sin(phi)];
+  };
+
+  // Fine, alternating diagonal sipes sit just above the torus skin and follow its tread profile.
+  for (let groove = 0; groove < grooveCount; groove++) {
+    const centerAngle = (groove / grooveCount) * Math.PI * 2;
+    const direction = groove % 2 === 0 ? 1 : -1;
+    for (let segment = 0; segment < segments; segment++) {
+      const phi0 = phiStart + ((phiEnd - phiStart) * segment) / segments;
+      const phi1 = phiStart + ((phiEnd - phiStart) * (segment + 1)) / segments;
+      const theta0 = centerAngle + direction * phi0 * 0.32;
+      const theta1 = centerAngle + direction * phi1 * 0.32;
+      const a = groovePoint(theta0 - halfGrooveWidth, phi0);
+      const b = groovePoint(theta1 - halfGrooveWidth, phi1);
+      const c = groovePoint(theta0 + halfGrooveWidth, phi0);
+      const d = groovePoint(theta1 + halfGrooveWidth, phi1);
+      positions.push(...a, ...b, ...c, ...c, ...b, ...d);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
   const root = new THREE.Group();
   root.name = `bike_${team.id}`;
   root.rotation.order = 'YXZ';
+  const selectedTire = tireType === 'rain' ? 'rain' : 'slick';
+  root.userData.teamId = team.id;
+  root.userData.rider = team.rider;
+  root.userData.tireType = selectedTire;
 
   const primaryColor = new THREE.Color(team.color);
   const accentColor = new THREE.Color(team.accentColor);
@@ -32,8 +76,14 @@ export function createMotoGPBike(team, isPlayer = false) {
 
   const tireMat = new THREE.MeshStandardMaterial({
     color: 0x151515,
-    roughness: 0.85,
-    metalness: 0.05
+    roughness: selectedTire === 'rain' ? 0.92 : 0.82,
+    metalness: 0.02
+  });
+  const rainGrooveMat = new THREE.MeshStandardMaterial({
+    color: 0x070809,
+    roughness: 0.98,
+    metalness: 0,
+    side: THREE.DoubleSide
   });
 
   const rimMat = new THREE.MeshStandardMaterial({
@@ -153,6 +203,17 @@ export function createMotoGPBike(team, isPlayer = false) {
   bellyMesh.position.set(0, 0.02, 0.05);
   bikeBody.add(bellyMesh);
 
+  // Sculpted side fairings give each team livery a broad, readable surface.
+  const sideFairingGeo = new THREE.SphereGeometry(1, 14, 10);
+  sideFairingGeo.scale(0.055, 0.19, 0.43);
+  for (const side of [-1, 1]) {
+    const sideFairing = new THREE.Mesh(sideFairingGeo, fairingMat);
+    sideFairing.position.set(side * 0.16, 0.2, 0.12);
+    sideFairing.rotation.x = -0.08;
+    sideFairing.castShadow = true;
+    bikeBody.add(sideFairing);
+  }
+
   // 4. FUEL TANK & SEAT
   const tankGeo = new THREE.BoxGeometry(0.3, 0.22, 0.45);
   const tankMesh = new THREE.Mesh(tankGeo, fairingMat);
@@ -187,6 +248,14 @@ export function createMotoGPBike(team, isPlayer = false) {
   // Number Plate Front & Rear
   const numberTex = createNumberTexture(team.number, team.numberColor, team.color);
   const numberMat = new THREE.MeshBasicMaterial({ map: numberTex, transparent: true });
+  const sponsorTex = createSponsorDecalTexture(team);
+  const sponsorMat = new THREE.MeshBasicMaterial({ map: sponsorTex, side: THREE.DoubleSide, toneMapped: false });
+  for (const side of [-1, 1]) {
+    const sponsorDecal = new THREE.Mesh(new THREE.PlaneGeometry(0.39, 0.12), sponsorMat);
+    sponsorDecal.position.set(side * 0.218, 0.2, 0.14);
+    sponsorDecal.rotation.y = side * Math.PI / 2;
+    bikeBody.add(sponsorDecal);
+  }
   const numberGeo = new THREE.PlaneGeometry(0.18, 0.14);
   const frontNum = new THREE.Mesh(numberGeo, numberMat);
   frontNum.position.set(0, 0.50, 0.67);
@@ -249,6 +318,11 @@ export function createMotoGPBike(team, isPlayer = false) {
   const frontTire = new THREE.Mesh(frontTireGeo, tireMat);
   frontTire.rotation.y = Math.PI / 2;
   frontWheelGroup.add(frontTire);
+  if (selectedTire === 'rain') {
+    const frontRainTread = new THREE.Mesh(buildRainTreadGeometry(0.30, 0.065, 24), rainGrooveMat);
+    frontRainTread.rotation.y = Math.PI / 2;
+    frontWheelGroup.add(frontRainTread);
+  }
 
   // 5-Spoke rim
   const rimGeo = new THREE.CylinderGeometry(0.23, 0.23, 0.08, 16);
@@ -305,6 +379,11 @@ export function createMotoGPBike(team, isPlayer = false) {
   const rearTire = new THREE.Mesh(rearTireGeo, tireMat);
   rearTire.rotation.y = Math.PI / 2;
   rearWheelGroup.add(rearTire);
+  if (selectedTire === 'rain') {
+    const rearRainTread = new THREE.Mesh(buildRainTreadGeometry(0.31, 0.085, 28), rainGrooveMat);
+    rearRainTread.rotation.y = Math.PI / 2;
+    rearWheelGroup.add(rearRainTread);
+  }
 
   const rearRimGeo = new THREE.CylinderGeometry(0.23, 0.23, 0.12, 16);
   rearRimGeo.rotateZ(Math.PI / 2);
@@ -673,7 +752,30 @@ function createNumberTexture(num, textColorHex, bgHex) {
   ctx.fillText(num.toString(), canvas.width / 2, canvas.height / 2);
 
   const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
 
+function createSponsorDecalTexture(team) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#111317';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = team.color;
+  ctx.fillRect(0, 0, 20, canvas.height);
+  ctx.fillStyle = team.accentColor;
+  ctx.fillRect(canvas.width - 18, 0, 18, canvas.height);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 58px Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(team.sponsor || team.name, canvas.width / 2, canvas.height / 2, 450);
+
+  const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
   return texture;

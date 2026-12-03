@@ -318,26 +318,10 @@ export class Circuit {
     }
     ctx.putImageData(imgData, 0, 0);
 
-    // Dark racing line groove (rubbered-in line)
-    const grad = ctx.createLinearGradient(0, 0, canvas.width, 0);
-    grad.addColorStop(0, 'rgba(0,0,0,0)');
-    grad.addColorStop(0.35, 'rgba(12,12,14,0.4)');
-    grad.addColorStop(0.5, 'rgba(10,10,12,0.6)');
-    grad.addColorStop(0.65, 'rgba(12,12,14,0.4)');
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    // White outer track boundary lines
+    // Only the white edge lines remain: no artificial center stripe or longitudinal lane bands.
     ctx.fillStyle = '#f0f0f0';
     ctx.fillRect(16, 0, 10, canvas.height);
     ctx.fillRect(canvas.width - 26, 0, 10, canvas.height);
-
-    // Faint longitudinal rubber streaks on the racing line; circuits have no road-center lane.
-    ctx.fillStyle = 'rgba(8, 9, 10, 0.12)';
-    for (const x of [canvas.width * 0.43, canvas.width * 0.48, canvas.width * 0.53, canvas.width * 0.58]) {
-      ctx.fillRect(x, 0, 3 + Math.random() * 5, canvas.height);
-    }
     ctx.fillStyle = 'rgba(255,255,255,0.08)';
     ctx.fillRect(canvas.width * 0.04, 0, 3, canvas.height);
     ctx.fillRect(canvas.width * 0.96, 0, 3, canvas.height);
@@ -560,6 +544,101 @@ export class Circuit {
     }
   }
 
+  getStartGridSlot(slotIndex) {
+    const requestedSlot = Number.isFinite(Number(slotIndex)) ? Math.trunc(Number(slotIndex)) : 0;
+    const slot = THREE.MathUtils.clamp(requestedSlot, 0, 7);
+    const row = Math.floor(slot / 2);
+    const column = slot % 2;
+    const lateralOffset = column === 0 ? 2.5 : -2.5;
+    const backDistance = slot === 0 ? 0 : row * 10 + 4;
+    const startDistance = (this.totalLength - backDistance) % this.totalLength;
+    const u = startDistance / this.totalLength;
+    const point = this.curve.getPointAt(u);
+    const tangent = this.curve.getTangentAt(u).normalize();
+    const binormal = new THREE.Vector3().crossVectors(tangent, new THREE.Vector3(0, 1, 0)).normalize();
+    const normal = new THREE.Vector3().crossVectors(binormal, tangent).normalize();
+    const position = point.clone().addScaledVector(binormal, lateralOffset);
+    return { slot, row, column, lateralOffset, backDistance, startDistance, point, tangent, binormal, normal, position };
+  }
+
+  getStartGridLayout(slotCount = 8) {
+    const count = THREE.MathUtils.clamp(Math.trunc(slotCount), 0, 8);
+    return Array.from({ length: count }, (_, slot) => this.getStartGridSlot(slot));
+  }
+
+  buildStartGridMarkings() {
+    const positions = [];
+    const lineHalfWidth = 0.055;
+    const halfBoxWidth = 1.38;
+    const halfBoxLength = 2.25;
+
+    const pushQuad = (a, b, c, d) => {
+      positions.push(
+        a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z,
+        c.x, c.y, c.z, b.x, b.y, b.z, d.x, d.y, d.z
+      );
+    };
+
+    const addStripe = (start, end, perpendicular, up) => {
+      const half = perpendicular.clone().normalize().multiplyScalar(lineHalfWidth);
+      const lift = up.clone().multiplyScalar(0.035);
+      const a = start.clone().add(half).add(lift);
+      const b = end.clone().add(half).add(lift);
+      const c = start.clone().sub(half).add(lift);
+      const d = end.clone().sub(half).add(lift);
+      pushQuad(a, b, c, d);
+    };
+
+    for (const slot of this.getStartGridLayout()) {
+      const center = slot.position;
+      const up = slot.normal;
+      const forwardHalf = slot.tangent.clone().multiplyScalar(halfBoxLength);
+      const lateralHalf = slot.binormal.clone().multiplyScalar(halfBoxWidth);
+      const frontLeft = center.clone().add(forwardHalf).sub(lateralHalf);
+      const frontRight = center.clone().add(forwardHalf).add(lateralHalf);
+      const backLeft = center.clone().sub(forwardHalf).sub(lateralHalf);
+      const backRight = center.clone().sub(forwardHalf).add(lateralHalf);
+
+      addStripe(backLeft, frontLeft, slot.binormal, up);
+      addStripe(backRight, frontRight, slot.binormal, up);
+      addStripe(backLeft, backRight, slot.tangent, up);
+      addStripe(frontLeft, frontRight, slot.tangent, up);
+
+      const labelCanvas = document.createElement('canvas');
+      labelCanvas.width = 128;
+      labelCanvas.height = 128;
+      const ctx = labelCanvas.getContext('2d');
+      ctx.fillStyle = 'rgba(10, 12, 14, 0.8)';
+      ctx.fillRect(0, 0, 128, 128);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(5, 5, 118, 118);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 84px Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(slot.slot + 1), 64, 66);
+      const labelTexture = new THREE.CanvasTexture(labelCanvas);
+      labelTexture.colorSpace = THREE.SRGBColorSpace;
+      const label = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.72, 0.72),
+        new THREE.MeshBasicMaterial({ map: labelTexture, transparent: true, side: THREE.DoubleSide, depthWrite: false })
+      );
+      const roadBasis = new THREE.Matrix4().makeBasis(slot.binormal, slot.tangent, slot.normal);
+      label.quaternion.setFromRotationMatrix(roadBasis);
+      label.position.copy(center).addScaledVector(slot.tangent, 1.45).addScaledVector(up, 0.045);
+      this.group.add(label);
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.computeVertexNormals();
+    const gridMesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: 0xf5f5f5, side: THREE.DoubleSide }));
+    gridMesh.name = 'start-grid-boxes';
+    gridMesh.renderOrder = 2;
+    this.group.add(gridMesh);
+  }
+
   buildStartGantry() {
     // Starting grid and Overhead digital gantry at index 0 (Start/Finish)
     const s0 = this.samples[0];
@@ -579,6 +658,7 @@ export class Circuit {
     checkMesh.position.y = 0.02;
     checkMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), fwd);
     this.group.add(checkMesh);
+    this.buildStartGridMarkings();
 
     // Starting Gantry Tower Pillars
     const pillarMat = new THREE.MeshStandardMaterial({ color: 0x333333, metalness: 0.8, roughness: 0.3 });
@@ -697,85 +777,137 @@ export class Circuit {
     return texture;
   }
 
+  getGrandstandLayout(count = 20) {
+    const roadEdge = this.roadWidth * 0.5 + this.curbWidth + this.runoffWidth + this.gravelWidth;
+    return Array.from({ length: count }, (_, index) => {
+      const u = (0.025 + (index / count)) % 1;
+      const side = index % 2 === 0 ? 1 : -1;
+      const point = this.curve.getPointAt(u);
+      const tangent = this.curve.getTangentAt(u).normalize();
+      const right = new THREE.Vector3().crossVectors(tangent, new THREE.Vector3(0, 1, 0)).normalize();
+      return { u, side, point, tangent, right, offset: roadEdge + 14 };
+    });
+  }
+
   buildGrandstands() {
-    // Tiered grandstands with individual spectator silhouettes instead of solid color blocks.
-    const standLocations = [0.03, 0.08, 0.28, 0.65, 0.88];
+    // Grandstands and thousands of individually posed fans alternate on both sides of the lap.
     const standMat = new THREE.MeshStandardMaterial({ color: 0x4a5568, roughness: 0.72 });
     const roofMat = new THREE.MeshStandardMaterial({ color: 0x25272b, roughness: 0.48, metalness: 0.35 });
     const crowdMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82 });
-    const headMat = new THREE.MeshStandardMaterial({ color: 0xe8c5a4, roughness: 0.9 });
-    const crowdPalette = [0xd71920, 0x1261a0, 0xf5ce00, 0xf1f2f3, 0x22252a, 0x16835b, 0x7b2cbf];
-    const bodyGeo = new THREE.BoxGeometry(0.52, 0.72, 0.28);
-    const headGeo = new THREE.SphereGeometry(0.15, 8, 6);
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
+    const crowdPalette = [0xd71920, 0x1261a0, 0xf5ce00, 0xf1f2f3, 0x22252a, 0x16835b, 0x7b2cbf, 0xff7900];
+    const bodyGeo = new THREE.CapsuleGeometry(0.17, 0.38, 3, 8);
+    const headGeo = new THREE.SphereGeometry(0.14, 10, 8);
+    const armGeo = new THREE.CapsuleGeometry(0.045, 0.23, 2, 6);
     const dummy = new THREE.Object3D();
+    const suitTint = new THREE.Color();
+    const skinTint = new THREE.Color();
+    const flagPalette = [0xe10600, 0x1864ab, 0xf6c900, 0xf3f3f3, 0x1d8b57];
+    const supportMat = new THREE.MeshStandardMaterial({ color: 0x53575c, roughness: 0.5, metalness: 0.65 });
 
-    standLocations.forEach((u, standIndex) => {
-      const sample = this.curve.getPointAt(u);
-      const tangent = this.curve.getTangentAt(u).normalize();
-      const right = new THREE.Vector3().crossVectors(tangent, new THREE.Vector3(0, 1, 0)).normalize();
+    this.getGrandstandLayout().forEach(({ u, side, point, tangent, right, offset }, standIndex) => {
       const stand = new THREE.Group();
-      stand.position.copy(sample).addScaledVector(right, this.roadWidth * 0.5 + 18);
+      stand.position.copy(point).addScaledVector(right, side * offset);
+      stand.position.y = this.getTerrainHeightAt(stand.position.x, stand.position.z);
+      const along = new THREE.Vector3(tangent.x, 0, tangent.z).normalize().multiplyScalar(side);
+      const away = right.clone().multiplyScalar(side);
+      stand.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(along, new THREE.Vector3(0, 1, 0), away));
 
-      for (let row = 0; row < 6; row++) {
-        const stepMesh = new THREE.Mesh(new THREE.BoxGeometry(45, 1.05, 3.2), standMat);
-        stepMesh.position.set(0, row * 1.15 + 0.52, row * 2.75);
-        stepMesh.castShadow = true;
-        stepMesh.receiveShadow = true;
-        stand.add(stepMesh);
+      const rows = 5;
+      const columns = 22;
+      const standLength = 46;
+      for (let row = 0; row < rows; row++) {
+        const step = new THREE.Mesh(new THREE.BoxGeometry(standLength, 1.05, 3.1), standMat);
+        step.position.set(0, row * 1.15 + 0.52, row * 2.65);
+        step.castShadow = true;
+        step.receiveShadow = true;
+        stand.add(step);
       }
 
-      const spectatorCount = 6 * 24;
+      const spectatorCount = rows * columns;
       const spectators = new THREE.InstancedMesh(bodyGeo, crowdMat, spectatorCount);
-      const heads = new THREE.InstancedMesh(headGeo, headMat, spectatorCount);
+      const heads = new THREE.InstancedMesh(headGeo, skinMat, spectatorCount);
+      const arms = new THREE.InstancedMesh(armGeo, crowdMat, spectatorCount * 2);
       spectators.castShadow = false;
       heads.castShadow = false;
-      let index = 0;
-      for (let row = 0; row < 6; row++) {
-        for (let column = 0; column < 24; column++) {
-          const x = -20.5 + column * 1.78 + (Math.random() - 0.5) * 0.28;
-          const y = row * 1.15 + 1.35;
-          const z = row * 2.75 + (Math.random() - 0.5) * 0.35;
-          const bodyScale = 0.8 + Math.random() * 0.35;
+      arms.castShadow = false;
+      for (let row = 0; row < rows; row++) {
+        for (let column = 0; column < columns; column++) {
+          const index = row * columns + column;
+          const x = -standLength * 0.5 + 1.25 + column * 2.15 + (Math.random() - 0.5) * 0.3;
+          const y = row * 1.15 + 1.18;
+          const z = row * 2.65 + (Math.random() - 0.5) * 0.28;
+          const scale = 0.78 + Math.random() * 0.38;
+          const cheer = Math.random() < 0.36;
+
           dummy.position.set(x, y, z);
-          dummy.rotation.set((Math.random() - 0.5) * 0.12, (Math.random() - 0.5) * 0.2, (Math.random() - 0.5) * 0.12);
-          dummy.scale.set(bodyScale, bodyScale, bodyScale);
+          dummy.rotation.set((Math.random() - 0.5) * 0.1, (Math.random() - 0.5) * 0.35, (Math.random() - 0.5) * 0.13);
+          dummy.scale.set(scale, scale, scale);
           dummy.updateMatrix();
           spectators.setMatrixAt(index, dummy.matrix);
-          spectators.setColorAt(index, new THREE.Color(crowdPalette[Math.floor(Math.random() * crowdPalette.length)]));
+          suitTint.setHex(crowdPalette[Math.floor(Math.random() * crowdPalette.length)]);
+          spectators.setColorAt(index, suitTint);
 
-          dummy.position.set(x, y + 0.48, z + 0.02);
-          dummy.scale.setScalar(bodyScale);
+          dummy.position.set(x, y + 0.45, z);
+          dummy.rotation.set(0, (Math.random() - 0.5) * 0.2, 0);
+          dummy.scale.setScalar(scale);
           dummy.updateMatrix();
           heads.setMatrixAt(index, dummy.matrix);
-          heads.setColorAt(index, new THREE.Color(0xc99570 + Math.floor(Math.random() * 0x303030)));
-          index++;
+          skinTint.setHSL(0.055 + Math.random() * 0.04, 0.22 + Math.random() * 0.24, 0.48 + Math.random() * 0.24);
+          heads.setColorAt(index, skinTint);
+
+          for (const armSide of [-1, 1]) {
+            const armIndex = index * 2 + (armSide > 0 ? 1 : 0);
+            dummy.position.set(x + armSide * 0.23, y + (cheer ? 0.48 : 0.12), z);
+            dummy.rotation.set((Math.random() - 0.5) * 0.15, 0, cheer ? -armSide * (0.42 + Math.random() * 0.45) : armSide * 0.48);
+            dummy.scale.setScalar(scale);
+            dummy.updateMatrix();
+            arms.setMatrixAt(armIndex, dummy.matrix);
+            arms.setColorAt(armIndex, suitTint);
+          }
         }
       }
-      spectators.instanceMatrix.needsUpdate = true;
-      heads.instanceMatrix.needsUpdate = true;
-      if (spectators.instanceColor) spectators.instanceColor.needsUpdate = true;
-      if (heads.instanceColor) heads.instanceColor.needsUpdate = true;
-      stand.add(spectators, heads);
+      for (const mesh of [spectators, heads, arms]) {
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      }
+      stand.add(spectators, heads, arms);
 
-      // Steel roof frame, canopy, and a circuit-name fascia visible from the racing line.
-      const supportMat = new THREE.MeshStandardMaterial({ color: 0x53575c, roughness: 0.5, metalness: 0.65 });
-      for (const x of [-23, 23]) {
-        const support = new THREE.Mesh(new THREE.BoxGeometry(0.38, 9.4, 0.38), supportMat);
-        support.position.set(x, 4.7, 9);
+      // Steel roof, supports, and branded fascia.
+      for (const x of [-standLength * 0.5, standLength * 0.5]) {
+        const support = new THREE.Mesh(new THREE.BoxGeometry(0.38, 8.8, 0.38), supportMat);
+        support.position.set(x, 4.4, 8.5);
         stand.add(support);
       }
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(49, 0.55, 21), roofMat);
-      roof.position.set(0, 10.1, 9);
-      roof.rotation.x = 0.12;
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(standLength + 3, 0.55, 19), roofMat);
+      roof.position.set(0, 9.2, 8.5);
+      roof.rotation.x = 0.1;
       roof.castShadow = true;
       stand.add(roof);
 
-      const fasciaTex = this.createSponsorBannerTexture(standIndex === 0 ? this.def.name.toUpperCase() : 'MOTOGP');
-      const fascia = new THREE.Mesh(new THREE.PlaneGeometry(44, 1.35), new THREE.MeshBasicMaterial({ map: fasciaTex }));
-      fascia.position.set(0, 9.15, -0.1);
+      const fasciaText = standIndex === 0 ? this.def.name.toUpperCase() : 'MOTOGP';
+      const fascia = new THREE.Mesh(
+        new THREE.PlaneGeometry(standLength - 2, 1.3),
+        new THREE.MeshBasicMaterial({ map: this.createSponsorBannerTexture(fasciaText), side: THREE.DoubleSide })
+      );
+      fascia.position.set(0, 8.25, -0.12);
       stand.add(fascia);
 
-      stand.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), tangent);
+      // Color flags and poles add the noisy, festive silhouette of a race weekend.
+      for (let flag = 0; flag < 4; flag++) {
+        const flagX = -18 + flag * 12;
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 5.6, 6), supportMat);
+        pole.position.set(flagX, 6.4, 11.4);
+        stand.add(pole);
+        const flagMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(2.25, 3.1),
+          new THREE.MeshBasicMaterial({ color: flagPalette[(standIndex + flag) % flagPalette.length], side: THREE.DoubleSide })
+        );
+        flagMesh.position.set(flagX + 1.2, 8.3, 11.4);
+        flagMesh.rotation.y = 0.1 * (flag % 2 ? 1 : -1);
+        stand.add(flagMesh);
+      }
+
       this.group.add(stand);
     });
   }

@@ -66,6 +66,10 @@ export class MotoGP_HUD {
             <span>INCLINAISON</span>
             <strong id="telem-lean">0°</strong>
           </div>
+          <div class="telem-item tire-telemetry">
+            <span>PNEUS</span>
+            <strong id="telem-tires">SLICK</strong>
+          </div>
           <div class="telem-item">
             <span>KERS / BOOST</span>
             <div class="nitro-gauge"><div id="nitro-fill"></div></div>
@@ -184,6 +188,18 @@ export class MotoGP_HUD {
       } else {
         leanEl.style.color = '#ffffff';
       }
+    }
+
+    const tireStatus = document.getElementById('telem-tires');
+    if (tireStatus) {
+      const slicksInRain = telemetry.weatherRain && telemetry.tireType === 'slick';
+      tireStatus.textContent = telemetry.tireType === 'rain' ? 'PLUIE' : 'SLICK';
+      tireStatus.title = slicksInRain
+        ? 'Slicks sur piste mouillée : adhérence fortement réduite.'
+        : telemetry.tireType === 'rain'
+          ? 'Pneus pluie rainurés.'
+          : 'Pneus slicks lisses.';
+      tireStatus.classList.toggle('tire-warning', slicksInRain);
     }
 
     const nitroFill = document.getElementById('nitro-fill');

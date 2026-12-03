@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import * as constants from '../src/motogp/constants.js';
 import { BikePhysics } from '../src/motogp/physics.js';
+import { buildRainTreadGeometry, getTireTypeForWeather } from '../src/motogp/models.js';
 import { CameraManager } from '../src/motogp/camera.js';
 import { MotoGPGame } from '../src/motogp/game.js';
 import { Circuit } from '../src/motogp/track.js';
@@ -32,6 +33,9 @@ assert(htmlContent.includes('id="main-menu"'), 'Menu principal manquant dans ind
 assert(htmlContent.includes('id="hud-layer"'), 'Couche HUD manquante dans index.html');
 assert(htmlContent.includes('id="pause-modal"'), 'Modal de pause manquante dans index.html');
 assert(htmlContent.includes('id="results-modal"'), 'Modal de résultats manquante dans index.html');
+assert(htmlContent.includes('data-tire="slick"'), 'Le choix des pneus slicks doit être disponible');
+assert(htmlContent.includes('data-tire="rain"'), 'Le choix des pneus pluie doit être disponible');
+assert(htmlContent.includes('id="tire-selection-note"'), 'Les conséquences du choix des pneus doivent être expliquées');
 assert(htmlContent.includes('assets/motogp.bundle.js'), 'Script bundle non lié');
 console.log('✓ Page index.html validée (Accueil, Canvas, HUD, Menus, Modals)');
 
@@ -52,6 +56,7 @@ assert(gameSource.includes("import { TEAMS, TRACK_DEFINITIONS, WEATHER_PRESETS, 
 const hudSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'motogp', 'hud.js'), 'utf8');
 assert(hudSource.includes("const dir = deg > 2 ? 'G' : (deg < -2 ? 'D' : '');"),
   'Le HUD doit afficher la bonne direction d’inclinaison');
+assert(hudSource.includes('id="telem-tires"'), 'Le HUD doit rappeler le type de pneus sélectionné');
 for (const controlId of ['camera-tools', 'camera-view-toggle', 'camera-cycle', 'camera-reset', 'camera-recede', 'camera-shift-left']) {
   assert(hudSource.includes(`id="${controlId}"`), `Contrôle caméra ${controlId} manquant`);
 }
@@ -107,6 +112,13 @@ for (const trackDef of constants.TRACK_DEFINITIONS) {
     gravelWidth: 14
   });
   trackProbe.initCurve();
+  const gridLayout = trackProbe.getStartGridLayout();
+  assert.strictEqual(gridLayout.length, 8, `${trackDef.id}: huit emplacements de départ doivent être peints`);
+  assert.deepStrictEqual(gridLayout.map(slot => slot.backDistance), [0, 4, 14, 14, 24, 24, 34, 34],
+    `${trackDef.id}: la grille peinte doit correspondre aux positions de course`);
+  assert(Math.abs(gridLayout[0].position.distanceTo(gridLayout[0].point) - 2.5) < 0.001,
+    `${trackDef.id}: la pole doit être alignée sur sa case de grille`);
+  assert.strictEqual(trackProbe.getStartGridLayout(20).length, 8, 'La grille doit rester limitée aux pilotes disponibles');
   for (let i = 0; i < trackProbe.numSamples; i += 60) {
     const sample = trackProbe.samples[i];
     const groundHeight = trackProbe.getTerrainHeightAt(sample.point.x, sample.point.z);
@@ -124,7 +136,12 @@ assert(constants.WEATHER_PRESETS.sunset, 'Météo coucher de soleil présente');
 assert(constants.WEATHER_PRESETS.wet, 'Météo pluie présente');
 assert(constants.WEATHER_PRESETS.wet.rain === true, 'Météo pluie active les précipitations');
 assert(constants.WEATHER_PRESETS.wet.gripMultiplier < 1.0, 'Adhérence réduite sous la pluie');
-console.log(`✓ Météo dynamique validée (Soleil, Coucher de soleil, Pluie)`);
+assert.strictEqual(getTireTypeForWeather(constants.WEATHER_PRESETS.wet), 'rain', 'Le choix automatique doit monter des pneus pluie');
+assert.strictEqual(getTireTypeForWeather(constants.WEATHER_PRESETS.wet, 'slick'), 'slick', 'Le joueur doit pouvoir garder des slicks sous la pluie');
+const rainTread = buildRainTreadGeometry(0.30, 0.065, 24);
+assert(rainTread.getAttribute('position').count > 1000, 'Le pneu pluie doit afficher des rainures');
+assert(constants.PHYSICS_CONFIG.wetSlickGripMultiplier < 0.7, 'Les slicks doivent perdre beaucoup d’adhérence sur piste mouillée');
+console.log(`✓ Météo, choix auto/pluie/slicks et bande de roulement validés`);
 
 // 5. Test du modèle physique & boîte de vitesses
 const physicsCfg = constants.PHYSICS_CONFIG;
@@ -220,6 +237,16 @@ const mockCircuit = {
 const bike = new BikePhysics(bagnaia, mockCircuit, true);
 assert.strictEqual(bike.speedKmh, 0);
 assert.strictEqual(bike.gear, 1);
+assert.strictEqual(bike.tireType, 'slick', 'Les pneus auto doivent être slicks par temps sec');
+const wetCircuit = { ...mockCircuit, weather: constants.WEATHER_PRESETS.wet };
+const wetRainBike = new BikePhysics(bagnaia, wetCircuit, true, 'rain');
+const wetSlickBike = new BikePhysics(bagnaia, wetCircuit, true, 'slick');
+assert.strictEqual(wetRainBike.tireType, 'rain');
+assert.strictEqual(wetSlickBike.tireType, 'slick');
+assert(wetSlickBike.getTireGripMultiplier() < wetRainBike.getTireGripMultiplier(),
+  'Les slicks choisis sous la pluie doivent avoir nettement moins d’adhérence que les pneus pluie');
+const dryRainBike = new BikePhysics(bagnaia, mockCircuit, true, 'rain');
+assert(dryRainBike.getTireGripMultiplier() < 1, 'Les pneus pluie doivent être moins adaptés au sec');
 
 const hillCircuit = { ...mockCircuit, getTerrainHeightAt: () => 12 };
 const hillBike = new BikePhysics(bagnaia, hillCircuit, true);

@@ -453,6 +453,8 @@ export const PHYSICS_CONFIG = {
   bikeRideHeight: 0.10, // Align tire contact patches with the road surface
   offTrackGrip: 0.35, // When running into gravel traps
   curbGrip: 0.90,
+  wetSlickGripMultiplier: 0.55, // Slicks remain selectable in rain but lose substantial grip
+  dryRainGripMultiplier: 0.86, // Grooved rain tires are less effective on a dry racing line
   slipstreamRange: 24.0, // meters behind bike
   slipstreamBonus: 1.18, // +18% acceleration
   nitroBonusKmh: 25.0,

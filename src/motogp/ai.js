@@ -1,7 +1,7 @@
 // Intelligence Artificielle MotoGP - Trajectoires de course, freinages optimisés et dépassements
 import * as THREE from 'three';
 import { BikePhysics } from './physics.js';
-import { createMotoGPBike } from './models.js';
+import { createMotoGPBike, getTireTypeForWeather } from './models.js';
 
 export class AIRider {
   constructor(team, circuit, difficulty = 'pro') {
@@ -9,8 +9,9 @@ export class AIRider {
     this.circuit = circuit;
     this.difficulty = difficulty;
 
-    this.physics = new BikePhysics(team, circuit, false);
-    this.model = createMotoGPBike(team, false);
+    this.tireType = getTireTypeForWeather(circuit.weather);
+    this.physics = new BikePhysics(team, circuit, false, this.tireType);
+    this.model = createMotoGPBike(team, false, this.tireType);
 
     // Difficulty settings
     this.speedModifier = difficulty === 'legende' ? 1.02 : (difficulty === 'debutant' ? 0.88 : 0.96);
@@ -22,15 +23,9 @@ export class AIRider {
   }
 
   setGridPosition(gridSlot) {
-    // Staggered MotoGP grid: Slot 0 = Pole position (offset +2.5m)
-    // Slot 1 = P2 (-2.5m, -8m back), Slot 2 = P3 (+2.5m, -16m back), etc.
-    const row = Math.floor(gridSlot / 2);
-    const col = gridSlot % 2;
-    const lateral = col === 0 ? 2.5 : -2.5;
-    const backDist = -(row * 10 + 4);
-
-    const startU = (this.circuit.totalLength + backDist) % this.circuit.totalLength;
-    this.physics.resetToTrack(startU, lateral);
+    // Share the exact same numbered slots as the painted starting boxes.
+    const slot = this.circuit.getStartGridSlot(gridSlot);
+    this.physics.resetToTrack(slot.startDistance, slot.lateralOffset);
     this.model.root.position.copy(this.physics.pos);
     this.model.root.rotation.x = -this.physics.pitchAngle;
     this.model.root.rotation.y = this.physics.yaw;

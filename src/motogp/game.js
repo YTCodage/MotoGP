@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { TEAMS, TRACK_DEFINITIONS, WEATHER_PRESETS, PHYSICS_CONFIG } from './constants.js';
 import { Circuit } from './track.js';
-import { createMotoGPBike } from './models.js';
+import { createMotoGPBike, getTireTypeForWeather } from './models.js';
 import { BikePhysics } from './physics.js';
 import { AIRider } from './ai.js';
 import { CameraManager } from './camera.js';
@@ -19,6 +19,7 @@ export class MotoGPGame {
     this.selectedTrackId = 'lemans';
     this.selectedTeamId = 'ducati';
     this.selectedWeatherId = 'sunny';
+    this.selectedTireType = 'auto';
     this.aiDifficulty = 'pro';
     this.totalLaps = 3;
 
@@ -239,6 +240,7 @@ export class MotoGPGame {
     this.selectedTrackId = config.trackId || this.selectedTrackId;
     this.selectedTeamId = config.teamId || this.selectedTeamId;
     this.selectedWeatherId = config.weatherId || this.selectedWeatherId;
+    if (config.tireType) this.selectedTireType = config.tireType;
     this.aiDifficulty = config.difficulty || this.aiDifficulty;
     this.totalLaps = config.laps || 3;
     this.cameraManager.resetForRace();
@@ -251,6 +253,8 @@ export class MotoGPGame {
     const trackDef = TRACK_DEFINITIONS.find(t => t.id === this.selectedTrackId) || TRACK_DEFINITIONS[0];
     const weatherDef = WEATHER_PRESETS[this.selectedWeatherId] || WEATHER_PRESETS.sunny;
     const playerTeam = TEAMS.find(t => t.id === this.selectedTeamId) || TEAMS[0];
+    const playerTireType = getTireTypeForWeather(weatherDef, this.selectedTireType);
+    this.activeTireType = playerTireType;
 
     // 1. Setup Lighting & Atmosphere
     this.setupAtmosphere(trackDef, weatherDef);
@@ -262,9 +266,9 @@ export class MotoGPGame {
     });
     this.scene.add(this.circuit.group);
 
-    // 3. Player Bike & Physics
-    this.playerPhysics = new BikePhysics(playerTeam, this.circuit, true);
-    this.playerModel = createMotoGPBike(playerTeam, true);
+    // 3. Player Bike & Physics, using the selected compound on the player's bike.
+    this.playerPhysics = new BikePhysics(playerTeam, this.circuit, true, playerTireType);
+    this.playerModel = createMotoGPBike(playerTeam, true, playerTireType);
     this.playerModel.root.traverse((object) => {
       if (object.isMesh) {
         object.castShadow = true;
@@ -273,9 +277,9 @@ export class MotoGPGame {
     });
     this.scene.add(this.playerModel.root);
 
-    // Place Player in Pole Position (Slot 0)
-    const poleU = 0;
-    this.playerPhysics.resetToTrack(poleU, 2.5);
+    // Place the player in the same numbered pole box painted onto the asphalt.
+    const poleSlot = this.circuit.getStartGridSlot(0);
+    this.playerPhysics.resetToTrack(poleSlot.startDistance, poleSlot.lateralOffset);
     this.playerModel.root.position.copy(this.playerPhysics.pos);
     this.playerModel.root.rotation.x = -this.playerPhysics.pitchAngle;
     this.playerModel.root.rotation.y = this.playerPhysics.yaw;

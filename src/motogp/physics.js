@@ -1,12 +1,14 @@
 // Moteur Physique MotoGP - Dynamique 1000cc, inclinaison jusqu'à 64°, boîte de vitesses et trajectoire
 import * as THREE from 'three';
 import { PHYSICS_CONFIG } from './constants.js';
+import { getTireTypeForWeather } from './models.js';
 
 export class BikePhysics {
-  constructor(team, circuit, isPlayer = false) {
+  constructor(team, circuit, isPlayer = false, tireType = 'auto') {
     this.team = team;
     this.circuit = circuit;
     this.isPlayer = isPlayer;
+    this.tireType = getTireTypeForWeather(circuit.weather, tireType);
 
     this.pos = new THREE.Vector3(0, 0, 0);
     this.yaw = 0;
@@ -45,6 +47,16 @@ export class BikePhysics {
     this.accelFactor = team.accelFactor || 1.0;
     this.handlingFactor = team.handlingFactor || 1.0;
     this.brakingFactor = team.brakingFactor || 1.0;
+  }
+
+  getTireGripMultiplier() {
+    if (this.circuit.weather.rain && this.tireType === 'slick') {
+      return PHYSICS_CONFIG.wetSlickGripMultiplier;
+    }
+    if (!this.circuit.weather.rain && this.tireType === 'rain') {
+      return PHYSICS_CONFIG.dryRainGripMultiplier;
+    }
+    return 1.0;
   }
 
   resetToTrack(uDistance, lateralOffset = 0) {
@@ -108,7 +120,7 @@ export class BikePhysics {
     this.surface = proj.surface;
     this.trackDistance = proj.distOnTrack;
 
-    let grip = 1.0;
+    let grip = this.getTireGripMultiplier();
     if (this.circuit.weather.rain) grip *= this.circuit.weather.gripMultiplier;
 
     if (this.surface === 'curb') {
@@ -296,6 +308,8 @@ export class BikePhysics {
     return {
       speedKmh: Math.round(this.speedKmh),
       gear: this.gear,
+      tireType: this.tireType,
+      weatherRain: Boolean(this.circuit.weather.rain),
       rpm: Math.round(this.rpm),
       leanAngleDeg: Math.round(this.leanAngle * (180 / Math.PI)),
       nitro: this.nitro,

@@ -12,6 +12,7 @@ window.addEventListener('DOMContentLoaded', () => {
   let selectedTrackId = 'lemans';
   let selectedTeamId = 'ducati';
   let selectedWeatherId = 'sunny';
+  let selectedTireType = 'auto';
   let selectedDifficulty = 'pro';
   let selectedLaps = 3;
 
@@ -25,6 +26,7 @@ window.addEventListener('DOMContentLoaded', () => {
       trackId: selectedTrackId,
       teamId: selectedTeamId,
       weatherId: selectedWeatherId,
+      tireType: selectedTireType,
       difficulty: selectedDifficulty,
       laps: selectedLaps
     };
@@ -134,16 +136,51 @@ window.addEventListener('DOMContentLoaded', () => {
       });
     }
 
-    // 3. Weather presets selection
+    // 3. Weather and tire compounds are configured together; slicks stay selectable in rain.
+    const tireButtons = Array.from(document.querySelectorAll('[data-tire]'));
+    const tireNote = document.getElementById('tire-selection-note');
+    const updateTireSelectionNote = () => {
+      const isWet = Boolean(WEATHER_PRESETS[selectedWeatherId]?.rain);
+      const notes = isWet
+        ? {
+            auto: 'Auto : pneus pluie rainurés, adhérence adaptée à la piste mouillée.',
+            rain: 'Pluie : pneus rainurés, meilleur choix pour évacuer l’eau.',
+            slick: 'Slicks lisses : adhérence fortement réduite sous la pluie.'
+          }
+        : {
+            auto: 'Auto : slicks sur piste sèche.',
+            rain: 'Pluie : pneus rainurés, moins efficaces sur piste sèche.',
+            slick: 'Slicks : gomme lisse adaptée à la piste sèche.'
+          };
+      if (tireNote) tireNote.textContent = notes[selectedTireType] || notes.auto;
+    };
+
     const weatherButtons = document.querySelectorAll('[data-weather]');
     weatherButtons.forEach(btn => {
       btn.addEventListener('click', () => {
         weatherButtons.forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         selectedWeatherId = btn.dataset.weather;
+        updateTireSelectionNote();
         game.audio.playButtonClick();
       });
     });
+
+    tireButtons.forEach(btn => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.tire === selectedTireType));
+      btn.addEventListener('click', () => {
+        tireButtons.forEach(option => {
+          option.classList.remove('active');
+          option.setAttribute('aria-pressed', 'false');
+        });
+        btn.classList.add('active');
+        btn.setAttribute('aria-pressed', 'true');
+        selectedTireType = btn.dataset.tire;
+        updateTireSelectionNote();
+        game.audio.playButtonClick();
+      });
+    });
+    updateTireSelectionNote();
 
     // 4. Difficulty selection
     const diffButtons = document.querySelectorAll('[data-diff]');
@@ -196,14 +233,7 @@ window.addEventListener('DOMContentLoaded', () => {
     if (btnRestart) {
       btnRestart.addEventListener('click', () => {
         document.getElementById('pause-modal').style.display = 'none';
-        game.startRace({
-          mode: selectedMode,
-          trackId: selectedTrackId,
-          teamId: selectedTeamId,
-          weatherId: selectedWeatherId,
-          difficulty: selectedDifficulty,
-          laps: selectedLaps
-        });
+        game.startRace(getSelectedRaceConfig());
       });
     }
 
@@ -222,14 +252,7 @@ window.addEventListener('DOMContentLoaded', () => {
     if (btnReplayRace) {
       btnReplayRace.addEventListener('click', () => {
         document.getElementById('results-modal').style.display = 'none';
-        game.startRace({
-          mode: selectedMode,
-          trackId: selectedTrackId,
-          teamId: selectedTeamId,
-          weatherId: selectedWeatherId,
-          difficulty: selectedDifficulty,
-          laps: selectedLaps
-        });
+        game.startRace(getSelectedRaceConfig());
       });
     }
 
