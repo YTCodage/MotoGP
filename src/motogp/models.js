@@ -1,21 +1,42 @@
 // Création procédurale de prototypes MotoGP, pilotes, liveries et pneus adaptés à la météo.
 import * as THREE from 'three';
+import { MOTOGP_BIKE_DIMENSIONS } from './constants.js';
+
+export function buildTireProfile(sectionWidth, aspectRatio, rimDiameter = MOTOGP_BIKE_DIMENSIONS.rimDiameter) {
+  const rimRadius = rimDiameter * 0.5;
+  const tubeRadius = (sectionWidth * aspectRatio) * 0.5;
+  return {
+    rimRadius,
+    outerRadius: rimRadius + tubeRadius * 2,
+    majorRadius: rimRadius + tubeRadius,
+    tubeRadius,
+    axialScale: sectionWidth / (tubeRadius * 2),
+    width: sectionWidth,
+    diameter: (rimRadius + tubeRadius * 2) * 2
+  };
+}
+
+export function buildTireGeometry(profile, radialSegments = 16, tubularSegments = 32) {
+  const geometry = new THREE.TorusGeometry(profile.majorRadius, profile.tubeRadius, radialSegments, tubularSegments);
+  geometry.scale(1, 1, profile.axialScale);
+  return geometry;
+}
 
 export function getTireTypeForWeather(weather = {}, preferred = 'auto') {
   if (preferred === 'slick' || preferred === 'rain') return preferred;
   return weather.rain ? 'rain' : 'slick';
 }
 
-export function buildRainTreadGeometry(majorRadius, tubeRadius, grooveCount = 24) {
+export function buildRainTreadGeometry(majorRadius, tubeRadius, grooveCount = 24, axialScale = 1) {
   const positions = [];
   const segments = 14;
   const halfGrooveWidth = 0.012;
   const phiStart = -1.08;
   const phiEnd = 1.08;
-  const liftedTubeRadius = tubeRadius + 0.0015;
+  const liftedTubeRadius = tubeRadius + 0.0001;
   const groovePoint = (theta, phi) => {
     const radius = majorRadius + liftedTubeRadius * Math.cos(phi);
-    return [radius * Math.cos(theta), radius * Math.sin(theta), liftedTubeRadius * Math.sin(phi)];
+    return [radius * Math.cos(theta), radius * Math.sin(theta), liftedTubeRadius * Math.sin(phi) * axialScale];
   };
 
   // Fine, alternating diagonal sipes sit just above the torus skin and follow its tread profile.
@@ -49,11 +70,41 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
   root.userData.teamId = team.id;
   root.userData.rider = team.rider;
   root.userData.tireType = selectedTire;
+  root.userData.dimensionsMeters = {
+    length: MOTOGP_BIKE_DIMENSIONS.bikeLength,
+    wheelbase: MOTOGP_BIKE_DIMENSIONS.wheelbase,
+    maximumAeroWidth: MOTOGP_BIKE_DIMENSIONS.maximumAeroWidth,
+    bikeHeight: MOTOGP_BIKE_DIMENSIONS.bikeHeight,
+    riderAndBikeHeight: MOTOGP_BIKE_DIMENSIONS.riderAndBikeHeight,
+    seatHeight: MOTOGP_BIKE_DIMENSIONS.seatHeight,
+    frontTireDiameter: MOTOGP_BIKE_DIMENSIONS.frontTireDiameter,
+    rearTireDiameter: MOTOGP_BIKE_DIMENSIONS.rearTireDiameter
+  };
+
+  const frontTireProfile = buildTireProfile(
+    MOTOGP_BIKE_DIMENSIONS.frontTireWidth,
+    MOTOGP_BIKE_DIMENSIONS.frontTireAspectRatio
+  );
+  const rearTireProfile = buildTireProfile(
+    MOTOGP_BIKE_DIMENSIONS.rearTireWidth,
+    MOTOGP_BIKE_DIMENSIONS.rearTireAspectRatio
+  );
+  const bikeBodyYOffset = 0.38;
+  const steerAssemblyYOffset = 0.28;
+  const swingarmYOffset = 0.08;
+  const rearWheelZ = -0.65;
+  const rearSwingarmZ = -0.15;
+  const forkRake = 0.38;
+  const frontWheelYOffset = (frontTireProfile.outerRadius - MOTOGP_BIKE_DIMENSIONS.rootRideHeight -
+    bikeBodyYOffset - steerAssemblyYOffset) / Math.cos(forkRake);
+  const rearWheelYOffset = rearTireProfile.outerRadius - MOTOGP_BIKE_DIMENSIONS.rootRideHeight -
+    bikeBodyYOffset - swingarmYOffset;
+  const rearWheelCenterZ = rearSwingarmZ + rearWheelZ;
+  const frontWheelCenterZ = rearWheelCenterZ + MOTOGP_BIKE_DIMENSIONS.wheelbase;
 
   const primaryColor = new THREE.Color(team.color);
   const accentColor = new THREE.Color(team.accentColor);
   const suitColor = new THREE.Color(team.suitColor || team.color);
-  const helmetColor = new THREE.Color(team.helmetColor || team.color);
 
   // Shared reusable materials
   const carbonMat = new THREE.MeshStandardMaterial({
@@ -133,7 +184,7 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
 
   // Base bike container (tilts when leaning)
   const bikeBody = new THREE.Group();
-  bikeBody.position.y = 0.38; // Height above ground
+  bikeBody.position.y = bikeBodyYOffset;
   root.add(bikeBody);
 
   // 1. CHASSIS / TWIN-SPAR FRAME
@@ -157,24 +208,27 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
   bikeBody.add(radMesh);
 
   // 3. MAIN FAIRING & AERO WINGLETS
-  // Nose fairing
-  const noseGeo = new THREE.ConeGeometry(0.24, 0.7, 5);
+  // The nose tip reaches the declared 2.10 m overall envelope from the rear tire contact axis.
+  const noseCenterZ = 0.48;
+  const noseTipZ = rearWheelCenterZ - rearTireProfile.outerRadius + MOTOGP_BIKE_DIMENSIONS.bikeLength;
+  const noseLength = (noseTipZ - noseCenterZ) * 2 / 1.1;
+  const noseGeo = new THREE.ConeGeometry(0.24, noseLength, 8);
   noseGeo.rotateX(Math.PI / 2);
   noseGeo.rotateZ(Math.PI / 5);
   const noseMesh = new THREE.Mesh(noseGeo, fairingMat);
-  noseMesh.position.set(0, 0.42, 0.48);
+  noseMesh.position.set(0, 0.42, noseCenterZ);
   noseMesh.scale.set(0.85, 0.75, 1.1);
   bikeBody.add(noseMesh);
 
   // Aerodynamic Winglets (Front Ground-Effect Wings)
   const wingGeo = new THREE.BoxGeometry(0.32, 0.02, 0.16);
   const leftWing = new THREE.Mesh(wingGeo, carbonMat);
-  leftWing.position.set(0.22, 0.42, 0.65);
+  leftWing.position.set(0.20, 0.42, 0.65);
   leftWing.rotation.set(-0.15, 0.2, -0.15);
   bikeBody.add(leftWing);
 
   const rightWing = new THREE.Mesh(wingGeo, carbonMat);
-  rightWing.position.set(-0.22, 0.42, 0.65);
+  rightWing.position.set(-0.20, 0.42, 0.65);
   rightWing.rotation.set(-0.15, -0.2, 0.15);
   bikeBody.add(rightWing);
 
@@ -255,6 +309,11 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
     sponsorDecal.position.set(side * 0.218, 0.2, 0.14);
     sponsorDecal.rotation.y = side * Math.PI / 2;
     bikeBody.add(sponsorDecal);
+
+    const sideNumber = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.105), numberMat);
+    sideNumber.position.set(side * 0.196, 0.28, 0.42);
+    sideNumber.rotation.y = side * Math.PI / 2;
+    bikeBody.add(sideNumber);
   }
   const numberGeo = new THREE.PlaneGeometry(0.18, 0.14);
   const frontNum = new THREE.Mesh(numberGeo, numberMat);
@@ -280,8 +339,8 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
 
   // 6. FRONT FORK & STEERING ASSEMBLY
   const steerAssembly = new THREE.Group();
-  steerAssembly.position.set(0, 0.28, 0.52);
-  steerAssembly.rotation.x = 0.38; // Rake angle ~22°
+  steerAssembly.position.set(0, steerAssemblyYOffset, frontWheelCenterZ - frontWheelYOffset * Math.sin(forkRake));
+  steerAssembly.rotation.x = forkRake; // Rake angle ~22°
   bikeBody.add(steerAssembly);
 
   // Fork tubes (Golden upside-down Ohlins)
@@ -311,49 +370,56 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
 
   // 7. FRONT WHEEL
   const frontWheelGroup = new THREE.Group();
-  frontWheelGroup.position.set(0, -0.42, 0);
+  frontWheelGroup.position.set(0, frontWheelYOffset, 0);
+  frontWheelGroup.rotation.x = -forkRake;
   steerAssembly.add(frontWheelGroup);
+  const frontWheelSpinGroup = new THREE.Group();
+  frontWheelGroup.add(frontWheelSpinGroup);
 
-  const frontTireGeo = new THREE.TorusGeometry(0.30, 0.065, 14, 28);
+  const frontTireGeo = buildTireGeometry(frontTireProfile, 16, 32);
   const frontTire = new THREE.Mesh(frontTireGeo, tireMat);
   frontTire.rotation.y = Math.PI / 2;
-  frontWheelGroup.add(frontTire);
+  frontWheelSpinGroup.add(frontTire);
   if (selectedTire === 'rain') {
-    const frontRainTread = new THREE.Mesh(buildRainTreadGeometry(0.30, 0.065, 24), rainGrooveMat);
+    const frontRainTread = new THREE.Mesh(
+      buildRainTreadGeometry(frontTireProfile.majorRadius, frontTireProfile.tubeRadius, 24, frontTireProfile.axialScale),
+      rainGrooveMat
+    );
     frontRainTread.rotation.y = Math.PI / 2;
-    frontWheelGroup.add(frontRainTread);
+    frontWheelSpinGroup.add(frontRainTread);
   }
 
-  // 5-Spoke rim
-  const rimGeo = new THREE.CylinderGeometry(0.23, 0.23, 0.08, 16);
+  // 17-inch front rim, with a plausible race wheel width.
+  const rimRadius = MOTOGP_BIKE_DIMENSIONS.rimDiameter * 0.5;
+  const rimGeo = new THREE.CylinderGeometry(rimRadius, rimRadius, 0.10, 16);
   rimGeo.rotateZ(Math.PI / 2);
   const rimMesh = new THREE.Mesh(rimGeo, rimMat);
-  frontWheelGroup.add(rimMesh);
+  frontWheelSpinGroup.add(rimMesh);
 
   // Dual Brembo front brake discs
   const discGeo = new THREE.CylinderGeometry(0.17, 0.17, 0.01, 16);
   discGeo.rotateZ(Math.PI / 2);
   const leftDisc = new THREE.Mesh(discGeo, brakeDiscMat);
   leftDisc.position.x = 0.065;
-  frontWheelGroup.add(leftDisc);
+  frontWheelSpinGroup.add(leftDisc);
 
   const rightDisc = new THREE.Mesh(discGeo, brakeDiscMat);
   rightDisc.position.x = -0.065;
-  frontWheelGroup.add(rightDisc);
+  frontWheelSpinGroup.add(rightDisc);
 
   // Brembo brake calipers
   const caliperGeo = new THREE.BoxGeometry(0.035, 0.09, 0.07);
   const leftCaliper = new THREE.Mesh(caliperGeo, brakeCaliperMat);
   leftCaliper.position.set(0.085, 0.07, -0.12);
-  frontWheelGroup.add(leftCaliper);
+  frontWheelSpinGroup.add(leftCaliper);
 
   const rightCaliper = new THREE.Mesh(caliperGeo, brakeCaliperMat);
   rightCaliper.position.set(-0.085, 0.07, -0.12);
-  frontWheelGroup.add(rightCaliper);
+  frontWheelSpinGroup.add(rightCaliper);
 
   // 8. REAR SWINGARM & REAR WHEEL
   const swingarmGroup = new THREE.Group();
-  swingarmGroup.position.set(0, 0.08, -0.15);
+  swingarmGroup.position.set(0, swingarmYOffset, rearSwingarmZ);
   bikeBody.add(swingarmGroup);
 
   const swingarmGeo = new THREE.BoxGeometry(0.26, 0.06, 0.62);
@@ -372,20 +438,23 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
 
   // Rear Wheel
   const rearWheelGroup = new THREE.Group();
-  rearWheelGroup.position.set(0, -0.16, -0.65);
+  rearWheelGroup.position.set(0, rearWheelYOffset, rearWheelZ);
   swingarmGroup.add(rearWheelGroup);
 
-  const rearTireGeo = new THREE.TorusGeometry(0.31, 0.085, 16, 28);
+  const rearTireGeo = buildTireGeometry(rearTireProfile, 16, 32);
   const rearTire = new THREE.Mesh(rearTireGeo, tireMat);
   rearTire.rotation.y = Math.PI / 2;
   rearWheelGroup.add(rearTire);
   if (selectedTire === 'rain') {
-    const rearRainTread = new THREE.Mesh(buildRainTreadGeometry(0.31, 0.085, 28), rainGrooveMat);
+    const rearRainTread = new THREE.Mesh(
+      buildRainTreadGeometry(rearTireProfile.majorRadius, rearTireProfile.tubeRadius, 28, rearTireProfile.axialScale),
+      rainGrooveMat
+    );
     rearRainTread.rotation.y = Math.PI / 2;
     rearWheelGroup.add(rearRainTread);
   }
 
-  const rearRimGeo = new THREE.CylinderGeometry(0.23, 0.23, 0.12, 16);
+  const rearRimGeo = new THREE.CylinderGeometry(rimRadius, rimRadius, 0.16, 16);
   rearRimGeo.rotateZ(Math.PI / 2);
   const rearRim = new THREE.Mesh(rearRimGeo, rimMat);
   rearWheelGroup.add(rearRim);
@@ -420,7 +489,8 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
     metalness: 0.22
   });
   const helmetMat = new THREE.MeshPhysicalMaterial({
-    color: helmetColor,
+    color: 0xffffff,
+    map: createHelmetGraphicsTexture(team),
     roughness: 0.2,
     metalness: 0.16,
     clearcoat: 0.95,
@@ -634,6 +704,7 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
     bikeBody,
     steerAssembly,
     frontWheelGroup,
+    frontWheelSpinGroup,
     rearWheelGroup,
     riderGroup,
     torsoGroup,
@@ -655,9 +726,10 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
       this.steerAssembly.rotation.y = steerAngleRad * 0.4;
 
       // 3. Wheel rotation proportional to forward speed
-      const rotDelta = (speedKmh / 3.6) * 0.016 / 0.31; // v = w * r
+      const rearTireRadius = MOTOGP_BIKE_DIMENSIONS.rearTireDiameter * 0.5;
+      const rotDelta = (speedKmh / 3.6) * 0.016 / rearTireRadius; // v = w * r
       this.wheelRot += rotDelta;
-      this.frontWheelGroup.rotation.x = this.wheelRot;
+      this.frontWheelSpinGroup.rotation.x = this.wheelRot;
       this.rearWheelGroup.rotation.x = this.wheelRot;
 
       // 4. Suspension dive on braking & squat on acceleration
@@ -774,6 +846,34 @@ function createSponsorDecalTexture(team) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(team.sponsor || team.name, canvas.width / 2, canvas.height / 2, 450);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+function createHelmetGraphicsTexture(team) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = team.helmetColor || team.color;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = team.accentColor;
+  ctx.fillRect(0, 42, canvas.width, 24);
+  ctx.fillRect(0, 190, canvas.width, 20);
+  ctx.fillStyle = team.color;
+  ctx.fillRect(0, 82, canvas.width, 74);
+  ctx.fillStyle = team.numberColor || '#ffffff';
+  ctx.font = '900 72px Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(team.number), canvas.width / 2, 119);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 26px Arial, sans-serif';
+  ctx.fillText(team.sponsor || team.name, canvas.width / 2, 224, 460);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;

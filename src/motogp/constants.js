@@ -1,5 +1,26 @@
 // Constantes et configurations officielles du jeu MotoGP 3D
 
+// Nominal 1:1 envelope for a modern MotoGP prototype. Factory chassis geometry varies;
+// tire dimensions use standard 17-inch race sizes to keep the rendered scale grounded.
+export const MOTOGP_BIKE_DIMENSIONS = Object.freeze({
+  unit: 'm',
+  bikeLength: 2.10,
+  wheelbase: 1.42, // Nominal axle-to-axle distance; factory setups vary slightly.
+  maximumAeroWidth: 0.744816, // Measured rendered envelope including aero winglets.
+  bikeHeight: 1.268411, // Rendered bike envelope without the rider.
+  riderAndBikeHeight: 1.503, // Rendered envelope with the rider in race tuck.
+  seatHeight: 0.84,
+  rootRideHeight: 0.06,
+  rimDiameter: 17 * 0.0254,
+  frontTireWidth: 0.120,
+  frontTireAspectRatio: 0.70,
+  frontTireDiameter: 17 * 0.0254 + (2 * 0.120 * 0.70),
+  rearTireWidth: 0.200,
+  rearTireAspectRatio: 0.60,
+  rearTireDiameter: 17 * 0.0254 + (2 * 0.200 * 0.60),
+  bikeMassKg: 157
+});
+
 export const TEAMS = [
   {
     id: 'ducati',
@@ -450,7 +471,7 @@ export const PHYSICS_CONFIG = {
   leanSpeedDegPerSec: 180.0, // Quicker roll-in for responsive left/right input
   steeringResponse: 1.18, // Mild extra yaw authority without changing the lean limit
   lowSpeedTurnRate: 1.05, // rad/s while maneuvering at low speed
-  bikeRideHeight: 0.10, // Align tire contact patches with the road surface
+  bikeRideHeight: MOTOGP_BIKE_DIMENSIONS.rootRideHeight, // 1:1 tire contact patch height
   offTrackGrip: 0.35, // When running into gravel traps
   curbGrip: 0.90,
   wetSlickGripMultiplier: 0.55, // Slicks remain selectable in rain but lose substantial grip

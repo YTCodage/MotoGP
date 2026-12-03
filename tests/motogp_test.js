@@ -6,7 +6,13 @@ import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import * as constants from '../src/motogp/constants.js';
 import { BikePhysics } from '../src/motogp/physics.js';
-import { buildRainTreadGeometry, getTireTypeForWeather } from '../src/motogp/models.js';
+import {
+  buildRainTreadGeometry,
+  buildTireGeometry,
+  buildTireProfile,
+  createMotoGPBike,
+  getTireTypeForWeather
+} from '../src/motogp/models.js';
 import { CameraManager } from '../src/motogp/camera.js';
 import { MotoGPGame } from '../src/motogp/game.js';
 import { Circuit } from '../src/motogp/track.js';
@@ -141,7 +147,72 @@ assert.strictEqual(getTireTypeForWeather(constants.WEATHER_PRESETS.wet, 'slick')
 const rainTread = buildRainTreadGeometry(0.30, 0.065, 24);
 assert(rainTread.getAttribute('position').count > 1000, 'Le pneu pluie doit afficher des rainures');
 assert(constants.PHYSICS_CONFIG.wetSlickGripMultiplier < 0.7, 'Les slicks doivent perdre beaucoup d’adhérence sur piste mouillée');
-console.log(`✓ Météo, choix auto/pluie/slicks et bande de roulement validés`);
+const frontTireProfile = buildTireProfile(
+  constants.MOTOGP_BIKE_DIMENSIONS.frontTireWidth,
+  constants.MOTOGP_BIKE_DIMENSIONS.frontTireAspectRatio
+);
+const rearTireProfile = buildTireProfile(
+  constants.MOTOGP_BIKE_DIMENSIONS.rearTireWidth,
+  constants.MOTOGP_BIKE_DIMENSIONS.rearTireAspectRatio
+);
+assert(Math.abs(frontTireProfile.diameter - constants.MOTOGP_BIKE_DIMENSIONS.frontTireDiameter) < 0.0001,
+  'Le pneu avant doit respecter le profil 120/70 R17');
+assert(Math.abs(rearTireProfile.diameter - constants.MOTOGP_BIKE_DIMENSIONS.rearTireDiameter) < 0.0001,
+  'Le pneu arrière doit respecter le profil 200/60 R17');
+const frontTireBounds = new THREE.Box3().setFromBufferAttribute(buildTireGeometry(frontTireProfile).getAttribute('position'));
+assert(Math.abs(frontTireBounds.max.x - frontTireProfile.outerRadius) < 0.001,
+  'Le rayon extérieur du pneu avant doit suivre son profil réel');
+
+const originalDocument = globalThis.document;
+const mockCanvasContext = new Proxy({}, {
+  get: (target, key) => target[key] ?? (() => {}),
+  set: (target, key, value) => (target[key] = value, true)
+});
+try {
+  globalThis.document = {
+    createElement: () => ({ width: 0, height: 0, getContext: () => mockCanvasContext })
+  };
+  const dimensionModel = createMotoGPBike(bagnaia, true, 'rain');
+  dimensionModel.root.updateMatrixWorld(true);
+  const modelBounds = new THREE.Box3().setFromObject(dimensionModel.root);
+  const modelSize = modelBounds.getSize(new THREE.Vector3());
+  const frontAxle = dimensionModel.frontWheelGroup.getWorldPosition(new THREE.Vector3());
+  const rearAxle = dimensionModel.rearWheelGroup.getWorldPosition(new THREE.Vector3());
+  const bikeBounds = new THREE.Box3();
+  dimensionModel.root.traverse(object => {
+    if (!object.isMesh) return;
+    let ancestor = object;
+    while (ancestor && ancestor !== dimensionModel.riderGroup) ancestor = ancestor.parent;
+    if (ancestor === dimensionModel.riderGroup) return;
+    object.geometry.computeBoundingBox();
+    bikeBounds.union(object.geometry.boundingBox.clone().applyMatrix4(object.matrixWorld));
+  });
+  const bikeSize = bikeBounds.getSize(new THREE.Vector3());
+  const wheelbase = Math.hypot(frontAxle.x - rearAxle.x, frontAxle.z - rearAxle.z);
+  assert(Math.abs(modelSize.z - constants.MOTOGP_BIKE_DIMENSIONS.bikeLength) < 0.0002,
+    'La longueur totale du modèle doit être à l’échelle 1:1');
+  assert(Math.abs(modelSize.x - constants.MOTOGP_BIKE_DIMENSIONS.maximumAeroWidth) < 0.0002,
+    'La largeur avec ailerons doit correspondre aux dimensions calibrées');
+  assert(Math.abs(modelSize.y - constants.MOTOGP_BIKE_DIMENSIONS.riderAndBikeHeight) < 0.0002,
+    'La hauteur du pilote en position de course doit correspondre au gabarit 1:1');
+  assert(Math.abs(bikeSize.y - constants.MOTOGP_BIKE_DIMENSIONS.bikeHeight) < 0.0002,
+    'La hauteur de la moto seule doit correspondre au gabarit 1:1');
+  assert(Math.abs(wheelbase - constants.MOTOGP_BIKE_DIMENSIONS.wheelbase) < 0.00001,
+    'L’empattement doit être de 1,42 m dans le modèle');
+  assert(Math.abs(frontAxle.y + constants.MOTOGP_BIKE_DIMENSIONS.rootRideHeight - frontTireProfile.outerRadius) < 0.00001,
+    'Le pneu avant doit toucher la piste');
+  assert(Math.abs(rearAxle.y + constants.MOTOGP_BIKE_DIMENSIONS.rootRideHeight - rearTireProfile.outerRadius) < 0.00001,
+    'Le pneu arrière doit toucher la piste');
+  dimensionModel.update(0, 0, 100, 1, 0, false);
+  assert(Math.abs(dimensionModel.frontWheelGroup.rotation.x + 0.38) < 0.00001,
+    'La roue avant doit rester verticale pendant sa rotation');
+  assert(Math.abs(dimensionModel.frontWheelSpinGroup.rotation.x) > 0,
+    'La roue avant doit tourner en fonction de la vitesse');
+} finally {
+  if (originalDocument === undefined) delete globalThis.document;
+  else globalThis.document = originalDocument;
+}
+console.log(`✓ Moto 1:1 calibrée : 2,10 m, empattement 1,42 m, pneus 17 pouces`);
 
 // 5. Test du modèle physique & boîte de vitesses
 const physicsCfg = constants.PHYSICS_CONFIG;
