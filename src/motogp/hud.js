@@ -177,7 +177,7 @@ export class MotoGP_HUD {
     const leanEl = document.getElementById('telem-lean');
     if (leanEl) {
       const deg = telemetry.leanAngleDeg;
-      const dir = deg < -2 ? 'G' : (deg > 2 ? 'D' : '');
+      const dir = deg > 2 ? 'G' : (deg < -2 ? 'D' : '');
       leanEl.textContent = `${Math.abs(deg)}° ${dir}`;
       if (telemetry.sparking) {
         leanEl.style.color = '#ff9800';

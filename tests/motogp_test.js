@@ -8,6 +8,7 @@ import * as constants from '../src/motogp/constants.js';
 import { BikePhysics } from '../src/motogp/physics.js';
 import { CameraManager } from '../src/motogp/camera.js';
 import { MotoGPGame } from '../src/motogp/game.js';
+import { Circuit } from '../src/motogp/track.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -49,6 +50,8 @@ assert(gameSource.includes("import { TEAMS, TRACK_DEFINITIONS, WEATHER_PRESETS, 
   'PHYSICS_CONFIG doit être importée dans game.js pour le compte à rebours');
 
 const hudSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'motogp', 'hud.js'), 'utf8');
+assert(hudSource.includes("const dir = deg > 2 ? 'G' : (deg < -2 ? 'D' : '');"),
+  'Le HUD doit afficher la bonne direction d’inclinaison');
 for (const controlId of ['camera-tools', 'camera-view-toggle', 'camera-cycle', 'camera-reset', 'camera-recede', 'camera-shift-left']) {
   assert(hudSource.includes(`id="${controlId}"`), `Contrôle caméra ${controlId} manquant`);
 }
@@ -91,6 +94,30 @@ const valencia = constants.TRACK_DEFINITIONS.find(t => t.id === 'valencia');
 assert(valencia, 'Circuit Valencia présent');
 console.log(`✓ Circuits Le Mans, Mugello et Valence validés`);
 
+// Terrain follows the circuit and cannot cover an elevated road or project through another hill.
+for (const trackDef of constants.TRACK_DEFINITIONS) {
+  const trackProbe = Object.create(Circuit.prototype);
+  Object.assign(trackProbe, {
+    def: trackDef,
+    scale: trackDef.scale || 3,
+    numSamples: 600,
+    roadWidth: trackDef.roadWidth || 14,
+    curbWidth: 2.2,
+    runoffWidth: 6,
+    gravelWidth: 14
+  });
+  trackProbe.initCurve();
+  for (let i = 0; i < trackProbe.numSamples; i += 60) {
+    const sample = trackProbe.samples[i];
+    const groundHeight = trackProbe.getTerrainHeightAt(sample.point.x, sample.point.z);
+    assert(groundHeight <= sample.point.y - 1.49, `${trackDef.id}: le terrain doit rester sous la piste`);
+    const elevatedProjection = trackProbe.projectPoint(new THREE.Vector3(sample.point.x, sample.point.y + 150, sample.point.z));
+    assert(Math.abs(elevatedProjection.trackElevation - sample.point.y) < 0.1,
+      `${trackDef.id}: la projection doit suivre la position horizontale sur les collines`);
+  }
+}
+console.log('✓ Terrain et projection de piste testés sur Le Mans, Mugello et Valence');
+
 // 4. Test des conditions météo
 assert(constants.WEATHER_PRESETS.sunny, 'Météo ensoleillée présente');
 assert(constants.WEATHER_PRESETS.sunset, 'Météo coucher de soleil présente');
@@ -102,6 +129,8 @@ console.log(`✓ Météo dynamique validée (Soleil, Coucher de soleil, Pluie)`)
 // 5. Test du modèle physique & boîte de vitesses
 const physicsCfg = constants.PHYSICS_CONFIG;
 assert(physicsCfg.maxLeanAngleDeg >= 60, 'Angle de braquage max MotoGP >= 60 degrés');
+assert(physicsCfg.leanSpeedDegPerSec >= 180, 'La moto doit entrer plus vite dans les virages');
+assert(physicsCfg.steeringResponse > 1, 'La direction doit avoir une réponse plus franche');
 assert.strictEqual(physicsCfg.gearRatios.length, 6, 'Boîte de vitesses à 6 rapports requise');
 assert(physicsCfg.gearRatios[5].maxKmh >= 350, '6e rapport > 350 km/h');
 console.log(`✓ Configuration physique MotoGP (Angle 64°, Boîte 6 rapports, Freinage carbone) validée`);
@@ -137,21 +166,33 @@ assert(stableCamera.position.distanceTo(openingPosition) < 0.001, 'La caméra do
 assert(stableCamera.quaternion.angleTo(openingRotation) < 0.001, 'La caméra doit s’ouvrir droite, sans roulis');
 stableManager.update(1 / 60, { ...straightBikePose, leanAngle: 0.5 });
 assert(stableCamera.quaternion.angleTo(openingRotation) > 0.001, 'La caméra doit suivre l’inclinaison de la moto');
-console.log('✓ Caméras 1re/3e personne, recul, départ droit et inclinaison validés');
+stableManager.setMode('helmet');
+stableManager.update(1 / 60, straightBikePose);
+assert(stableManager.isFirstPerson(), 'La caméra casque doit offrir une vraie vue pilote');
+assert(stableCamera.position.distanceTo(straightBikePose.pos) < 1.5, 'La vue casque doit se placer au niveau des yeux');
+for (let i = 0; i < 60; i++) stableManager.update(1 / 60, straightBikePose);
+assert(stableCamera.fov > 74, 'La vue casque doit utiliser un champ de vision immersif');
+console.log('✓ Caméras 1re/3e personne, départ droit, inclinaison et vue casque validés');
 
 // Check keyboard mappings independently of a browser/WebGL renderer.
 const keyboardInputProbe = Object.create(MotoGPGame.prototype);
 keyboardInputProbe.touchInputs = { throttle: 0, brake: 0, steer: 0, rearBrake: 0, nitro: false };
 keyboardInputProbe.gamepadIndex = null;
 keyboardInputProbe.keys = { q: true };
-assert.strictEqual(keyboardInputProbe.getPlayerInputs().steer, -1, 'Q AZERTY doit braquer à gauche');
+assert.strictEqual(keyboardInputProbe.getPlayerInputs().steer, 1, 'Q AZERTY doit braquer à gauche');
 keyboardInputProbe.keys = { d: true };
-assert.strictEqual(keyboardInputProbe.getPlayerInputs().steer, 1, 'D AZERTY doit braquer à droite');
+assert.strictEqual(keyboardInputProbe.getPlayerInputs().steer, -1, 'D AZERTY doit braquer à droite');
 keyboardInputProbe.keys = { ArrowLeft: true };
-assert.strictEqual(keyboardInputProbe.getPlayerInputs().steer, -1, 'La flèche gauche doit braquer à gauche');
+assert.strictEqual(keyboardInputProbe.getPlayerInputs().steer, 1, 'La flèche gauche doit braquer à gauche');
 keyboardInputProbe.keys = { ArrowRight: true };
-assert.strictEqual(keyboardInputProbe.getPlayerInputs().steer, 1, 'La flèche droite doit braquer à droite');
-console.log('✓ Commandes de direction AZERTY et flèches validées');
+assert.strictEqual(keyboardInputProbe.getPlayerInputs().steer, -1, 'La flèche droite doit braquer à droite');
+keyboardInputProbe.keys = {};
+keyboardInputProbe.touchInputs.steer = 1;
+assert.strictEqual(keyboardInputProbe.getPlayerInputs().steer, 1, 'Le bouton tactile gauche doit braquer à gauche');
+keyboardInputProbe.touchInputs.steer = -1;
+assert.strictEqual(keyboardInputProbe.getPlayerInputs().steer, -1, 'Le bouton tactile droit doit braquer à droite');
+assert(gameSource.includes('steer -= gp.axes[0]'), 'Le stick positif vers la droite doit braquer à droite');
+console.log('✓ Commandes de direction AZERTY, flèches, tactile et stick validées');
 
 // 7. Test dynamique de simulation physique (accélération, freinage, virage)
 const mockCircuit = {
@@ -169,13 +210,22 @@ const mockCircuit = {
     surface: 'tarmac',
     sector: 1,
     trackElevation: 0,
-    binormal: { clone: () => ({ multiplyScalar: () => ({}) }) }
+    distanceToTrack: 0,
+    centerPoint: new THREE.Vector3(0, 0, 0),
+    tangent: new THREE.Vector3(0, 0, 1),
+    binormal: new THREE.Vector3(-1, 0, 0)
   })
 };
 
 const bike = new BikePhysics(bagnaia, mockCircuit, true);
 assert.strictEqual(bike.speedKmh, 0);
 assert.strictEqual(bike.gear, 1);
+
+const hillCircuit = { ...mockCircuit, getTerrainHeightAt: () => 12 };
+const hillBike = new BikePhysics(bagnaia, hillCircuit, true);
+hillBike.update(0.016, { throttle: 0, brake: 0, steer: 0, nitro: false });
+assert(Math.abs(hillBike.pos.y - (12 + physicsCfg.bikeRideHeight)) < 0.001,
+  'La moto doit rester au-dessus du terrain au lieu de le traverser');
 
 // Test Accélération
 bike.update(0.1, { throttle: 1.0, brake: 0, steer: 0, nitro: false });
@@ -205,26 +255,74 @@ for (let i = 0; i < 60; i++) {
 }
 const yawBeforeLeft = steeringBike.yaw;
 for (let i = 0; i < 12; i++) {
-  steeringBike.update(0.05, { throttle: 1, brake: 0, steer: -1, nitro: false });
-}
-assert(steeringBike.yaw < yawBeforeLeft, 'La direction gauche doit faire tourner la moto à gauche');
-assert(steeringBike.leanAngle < 0, 'La moto doit s’incliner vers la gauche en braquant à gauche');
-assert(steeringBike.steerAngle < 0, 'La roue avant doit pointer à gauche');
-const yawAfterLeft = steeringBike.yaw;
-for (let i = 0; i < 24; i++) {
   steeringBike.update(0.05, { throttle: 1, brake: 0, steer: 1, nitro: false });
 }
-assert(steeringBike.leanAngle > 0, 'La moto doit s’incliner vers la droite en braquant à droite');
-assert(steeringBike.steerAngle > 0, 'La roue avant doit pointer à droite');
+assert(steeringBike.yaw > yawBeforeLeft, 'La direction gauche doit faire tourner la moto à gauche');
+assert(steeringBike.leanAngle > 0, 'La moto doit s’incliner vers la gauche en braquant à gauche');
+assert(steeringBike.steerAngle > 0, 'La roue avant doit pointer à gauche');
+const yawAfterLeft = steeringBike.yaw;
+for (let i = 0; i < 24; i++) {
+  steeringBike.update(0.05, { throttle: 1, brake: 0, steer: -1, nitro: false });
+}
+assert(steeringBike.leanAngle < 0, 'La moto doit s’incliner vers la droite en braquant à droite');
+assert(steeringBike.steerAngle < 0, 'La roue avant doit pointer à droite');
 const yawBeforeRightStep = steeringBike.yaw;
-steeringBike.update(0.05, { throttle: 1, brake: 0, steer: 1, nitro: false });
-assert(steeringBike.yaw > yawBeforeRightStep, 'La direction droite doit faire tourner la moto à droite');
-assert(steeringBike.yaw > yawAfterLeft, 'La moto doit inverser sa trajectoire après le braquage');
+steeringBike.update(0.05, { throttle: 1, brake: 0, steer: -1, nitro: false });
+assert(steeringBike.yaw < yawBeforeRightStep, 'La direction droite doit faire tourner la moto à droite');
+assert(steeringBike.yaw < yawAfterLeft, 'La moto doit inverser sa trajectoire après le braquage');
 
 const lowSpeedSteeringBike = new BikePhysics(bagnaia, mockCircuit, true);
 lowSpeedSteeringBike.speedKmh = 2;
-lowSpeedSteeringBike.update(0.016, { throttle: 0, brake: 0, steer: -1, nitro: false });
-assert(lowSpeedSteeringBike.yaw < 0, 'La direction doit rester active à faible vitesse');
+lowSpeedSteeringBike.update(0.016, { throttle: 0, brake: 0, steer: 1, nitro: false });
+assert(lowSpeedSteeringBike.yaw > 0, 'La direction doit rester active à faible vitesse');
+
+// Test the real control-to-screen direction: positive yaw moves opposite camera-right, i.e. left.
+const cameraRightAtStart = new THREE.Vector3().crossVectors(
+  new THREE.Vector3(0, 0, 1),
+  new THREE.Vector3(0, 1, 0)
+);
+keyboardInputProbe.touchInputs.steer = 0;
+keyboardInputProbe.keys = { ArrowLeft: true };
+const leftControlBike = new BikePhysics(bagnaia, mockCircuit, true);
+leftControlBike.speedKmh = 120;
+const leftControlStart = leftControlBike.pos.clone();
+leftControlBike.update(0.05, keyboardInputProbe.getPlayerInputs());
+const leftScreenMotion = leftControlBike.pos.clone().sub(leftControlStart).dot(cameraRightAtStart);
+assert(leftScreenMotion < 0, 'Flèche gauche doit faire tourner la moto vers la gauche à l’écran');
+keyboardInputProbe.keys = { ArrowRight: true };
+const rightControlBike = new BikePhysics(bagnaia, mockCircuit, true);
+rightControlBike.speedKmh = 120;
+const rightControlStart = rightControlBike.pos.clone();
+rightControlBike.update(0.05, keyboardInputProbe.getPlayerInputs());
+const rightScreenMotion = rightControlBike.pos.clone().sub(rightControlStart).dot(cameraRightAtStart);
+assert(rightScreenMotion > 0, 'Flèche droite doit faire tourner la moto vers la droite à l’écran');
+
+const barrierCircuit = {
+  ...mockCircuit,
+  curbWidth: 2.2,
+  runoffWidth: 6,
+  gravelWidth: 14,
+  projectPoint: (pos) => {
+    const offset = pos.x;
+    const absOffset = Math.abs(offset);
+    const surface = absOffset < 7 ? 'tarmac' : absOffset < 9.2 ? 'curb' : absOffset < 15.2 ? 'runoff' : absOffset < 29.2 ? 'gravel' : 'barrier';
+    return {
+      u: 0.1, distOnTrack: 420, lateralOffset: offset, surface, sector: 1, trackElevation: 0,
+      distanceToTrack: absOffset,
+      centerPoint: new THREE.Vector3(0, 0, 0),
+      tangent: new THREE.Vector3(0, 0, 1),
+      binormal: new THREE.Vector3(1, 0, 0)
+    };
+  },
+  getTerrainHeightAt: () => -1.5
+};
+const barrierBike = new BikePhysics(bagnaia, barrierCircuit, true);
+barrierBike.pos.set(20, 0, 0);
+barrierBike.yaw = Math.PI / 2;
+barrierBike.speedKmh = 360;
+barrierBike.update(0.1, { throttle: 0, brake: 0, steer: 0, nitro: false });
+assert(barrierBike.pos.x < 29.2, 'À grande vitesse, la moto ne doit pas traverser la barrière latérale');
+assert(barrierBike.speedKmh < 300, 'Un choc avec la barrière doit ralentir la moto');
 
 // Test KERS / Nitro Boost
 const initialNitro = bike.nitro;

@@ -229,8 +229,8 @@ export class MotoGPGame {
 
     bindTouch(btnGas, () => { this.touchInputs.throttle = 1; }, () => { this.touchInputs.throttle = 0; });
     bindTouch(btnBrake, () => { this.touchInputs.brake = 1; }, () => { this.touchInputs.brake = 0; });
-    bindTouch(btnLeft, () => { this.touchInputs.steer = -1; }, () => { this.touchInputs.steer = 0; });
-    bindTouch(btnRight, () => { this.touchInputs.steer = 1; }, () => { this.touchInputs.steer = 0; });
+    bindTouch(btnLeft, () => { this.touchInputs.steer = 1; }, () => { this.touchInputs.steer = 0; });
+    bindTouch(btnRight, () => { this.touchInputs.steer = -1; }, () => { this.touchInputs.steer = 0; });
     bindTouch(btnNitro, () => { this.touchInputs.nitro = true; }, () => { this.touchInputs.nitro = false; });
   }
 
@@ -277,6 +277,7 @@ export class MotoGPGame {
     const poleU = 0;
     this.playerPhysics.resetToTrack(poleU, 2.5);
     this.playerModel.root.position.copy(this.playerPhysics.pos);
+    this.playerModel.root.rotation.x = -this.playerPhysics.pitchAngle;
     this.playerModel.root.rotation.y = this.playerPhysics.yaw;
 
     // 4. Setup AI Competitors
@@ -365,8 +366,10 @@ export class MotoGPGame {
     // Keyboard: physical key codes plus typed letters for AZERTY/QWERTY layouts.
     if (this.keys['KeyW'] || this.keys['KeyZ'] || this.keys.w || this.keys.z || this.keys['ArrowUp']) throttle = 1.0;
     if (this.keys['KeyS'] || this.keys.s || this.keys['ArrowDown']) brake = 1.0;
-    if (this.keys['KeyA'] || this.keys['KeyQ'] || this.keys.a || this.keys.q || this.keys['ArrowLeft']) steer -= 1.0;
-    if (this.keys['KeyD'] || this.keys.d || this.keys['ArrowRight']) steer += 1.0;
+    // Physics/AI use positive steering for a left turn (the curve tangent's positive yaw).
+    // Keyboard labels remain intuitive: left keys produce +1, right keys produce -1.
+    if (this.keys['KeyA'] || this.keys['KeyQ'] || this.keys.a || this.keys.q || this.keys['ArrowLeft']) steer += 1.0;
+    if (this.keys['KeyD'] || this.keys.d || this.keys['ArrowRight']) steer -= 1.0;
     if (this.keys['Space']) rearBrake = 1.0;
     if (this.keys['ShiftLeft'] || this.keys['ShiftRight']) nitro = true;
 
@@ -384,7 +387,8 @@ export class MotoGPGame {
         if (gp.buttons[7]) throttle = Math.max(throttle, gp.buttons[7].value);
         if (gp.buttons[6]) brake = Math.max(brake, gp.buttons[6].value);
         // Left Stick (steering)
-        if (Math.abs(gp.axes[0]) > 0.12) steer += gp.axes[0];
+        // Gamepad axis is positive to the right; physics expects positive to the left.
+        if (Math.abs(gp.axes[0]) > 0.12) steer -= gp.axes[0];
         // Button A / Cross: Nitro
         if (gp.buttons[0] && gp.buttons[0].pressed) nitro = true;
         // Button B / Circle: Rear Brake
@@ -436,6 +440,7 @@ export class MotoGPGame {
 
       // 2. Update Player 3D Model
       this.playerModel.root.position.copy(this.playerPhysics.pos);
+      this.playerModel.root.rotation.x = -this.playerPhysics.pitchAngle;
       this.playerModel.root.rotation.y = this.playerPhysics.yaw;
       this.playerModel.update(
         this.playerPhysics.leanAngle,
@@ -494,8 +499,11 @@ export class MotoGPGame {
 
     this.updateShadowAnchor();
 
-    // Update Camera
+    // Update Camera and remove the local helmet mesh from the rider's own eye view.
     this.cameraManager.update(dt, this.playerPhysics);
+    if (this.playerModel && this.playerModel.headGroup) {
+      this.playerModel.headGroup.visible = this.cameraManager.currentMode !== 'helmet';
+    }
 
     // Render 3D Scene
     this.renderer.render(this.scene, this.camera);
@@ -506,6 +514,7 @@ export class MotoGPGame {
     const u = this.playerPhysics.trackDistance;
     this.playerPhysics.resetToTrack(u, 0);
     this.playerModel.root.position.copy(this.playerPhysics.pos);
+    this.playerModel.root.rotation.x = -this.playerPhysics.pitchAngle;
     this.playerModel.root.rotation.y = this.playerPhysics.yaw;
     if (this.hud) this.hud.showAlert('Moto replacée sur la piste', 1500);
   }

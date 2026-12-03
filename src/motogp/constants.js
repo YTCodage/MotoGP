@@ -447,7 +447,10 @@ export const PHYSICS_CONFIG = {
   maxBrakingDecel: 18.5, // m/s^2 (~1.9G under carbon brakes)
   rearBrakeDecel: 6.0,
   maxLeanAngleDeg: 64.0, // Modern MotoGP maximum lean
-  leanSpeedDegPerSec: 120.0, // Roll rate (transition left-to-right)
+  leanSpeedDegPerSec: 180.0, // Quicker roll-in for responsive left/right input
+  steeringResponse: 1.18, // Mild extra yaw authority without changing the lean limit
+  lowSpeedTurnRate: 1.05, // rad/s while maneuvering at low speed
+  bikeRideHeight: 0.10, // Align tire contact patches with the road surface
   offTrackGrip: 0.35, // When running into gravel traps
   curbGrip: 0.90,
   slipstreamRange: 24.0, // meters behind bike

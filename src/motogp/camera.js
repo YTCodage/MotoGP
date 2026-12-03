@@ -124,12 +124,19 @@ export class CameraManager {
     const yaw = playerPhys.yaw;
     const lean = playerPhys.leanAngle;
     const speed = playerPhys.speedKmh;
-    const fwd = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+    const pitch = playerPhys.pitchAngle || 0;
+    const fwd = new THREE.Vector3(
+      Math.sin(yaw) * Math.cos(pitch),
+      Math.sin(pitch),
+      Math.cos(yaw) * Math.cos(pitch)
+    ).normalize();
     const up = new THREE.Vector3(0, 1, 0);
-    const right = new THREE.Vector3().crossVectors(up, fwd).normalize();
+    // In this world +Z is forward, so forward × up is the rider's physical right.
+    const right = new THREE.Vector3().crossVectors(fwd, up).normalize();
 
-    // A restrained FOV change gives speed feedback without making the camera feel loose.
-    const fovTarget = this.baseFov + Math.min(8, (speed / 350) * 8);
+    // Wider lens in helmet view; modest speed FOV keeps motion immersive but readable.
+    const baseViewFov = this.currentMode === 'helmet' ? 78 : this.baseFov;
+    const fovTarget = baseViewFov + Math.min(8, (speed / 350) * 8);
     this.camera.fov += (fovTarget - this.camera.fov) * (1 - Math.exp(-dt * 5));
     this.camera.updateProjectionMatrix();
 
@@ -165,14 +172,16 @@ export class CameraManager {
     }
 
     if (this.currentMode === 'helmet') {
+      // Eye point sits inside the rider's helmet, just behind the windscreen and cockpit.
       const helmetPos = pos.clone()
-        .addScaledVector(fwd, 0.38)
-        .add(new THREE.Vector3(0, 1.34, 0));
+        .addScaledVector(fwd, -0.04)
+        .addScaledVector(right, -lean * 0.055)
+        .add(new THREE.Vector3(0, 1.28, 0));
       const lookTarget = pos.clone()
-        .addScaledVector(fwd, 22)
-        .add(new THREE.Vector3(0, 1.18, 0));
+        .addScaledVector(fwd, 32)
+        .add(new THREE.Vector3(0, 1.02, 0));
       this.camera.position.copy(helmetPos);
-      this.aimAt(lookTarget, lean, 0.52, dt);
+      this.aimAt(lookTarget, lean, 0.72, dt);
       return;
     }
 

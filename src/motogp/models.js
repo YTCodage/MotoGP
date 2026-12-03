@@ -4,6 +4,7 @@ import * as THREE from 'three';
 export function createMotoGPBike(team, isPlayer = false) {
   const root = new THREE.Group();
   root.name = `bike_${team.id}`;
+  root.rotation.order = 'YXZ';
 
   const primaryColor = new THREE.Color(team.color);
   const accentColor = new THREE.Color(team.accentColor);
@@ -322,22 +323,39 @@ export function createMotoGPBike(team, isPlayer = false) {
   riderGroup.position.set(0, 0.42, -0.22);
   bikeBody.add(riderGroup);
 
-  const suitMat = new THREE.MeshStandardMaterial({
+  const suitMat = new THREE.MeshPhysicalMaterial({
     color: suitColor,
-    roughness: 0.6,
-    metalness: 0.1
+    roughness: 0.52,
+    metalness: 0.04,
+    clearcoat: 0.3,
+    clearcoatRoughness: 0.42
   });
-
-  const helmetMat = new THREE.MeshStandardMaterial({
+  const suitAccentMat = new THREE.MeshStandardMaterial({
+    color: accentColor,
+    roughness: 0.48,
+    metalness: 0.08
+  });
+  const armorMat = new THREE.MeshStandardMaterial({
+    color: 0x171a1e,
+    roughness: 0.38,
+    metalness: 0.22
+  });
+  const helmetMat = new THREE.MeshPhysicalMaterial({
     color: helmetColor,
-    roughness: 0.25,
-    metalness: 0.4
+    roughness: 0.2,
+    metalness: 0.16,
+    clearcoat: 0.95,
+    clearcoatRoughness: 0.1
   });
 
-  const visorMat = new THREE.MeshStandardMaterial({
-    color: 0x111111,
-    roughness: 0.08,
-    metalness: 0.95
+  const visorMat = new THREE.MeshPhysicalMaterial({
+    color: 0x111820,
+    roughness: 0.12,
+    metalness: 0.22,
+    transparent: true,
+    opacity: 0.9,
+    clearcoat: 1,
+    clearcoatRoughness: 0.06
   });
 
   // Pelvis / Hips
@@ -357,6 +375,32 @@ export function createMotoGPBike(team, isPlayer = false) {
   chestMesh.rotation.x = 0.55; // Natural racing lean
   torsoGroup.add(chestMesh);
 
+  const shoulderGeo = new THREE.SphereGeometry(0.105, 14, 10);
+  shoulderGeo.scale(1.05, 0.78, 1.22);
+  for (const side of [-1, 1]) {
+    const shoulder = new THREE.Mesh(shoulderGeo, armorMat);
+    shoulder.position.set(side * 0.19, 0.27, 0.015);
+    shoulder.rotation.z = -side * 0.18;
+    shoulder.castShadow = true;
+    torsoGroup.add(shoulder);
+
+    const shoulderStripe = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.024, 0.09), suitAccentMat);
+    shoulderStripe.position.set(side * 0.2, 0.32, 0.06);
+    shoulderStripe.rotation.z = -side * 0.18;
+    torsoGroup.add(shoulderStripe);
+  }
+
+  const chestProtector = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.12, 0.035), armorMat);
+  chestProtector.position.set(0, 0.1, 0.18);
+  chestProtector.rotation.x = 0.18;
+  torsoGroup.add(chestProtector);
+
+  const chestNumberMat = new THREE.MeshBasicMaterial({ map: numberTex, transparent: true, side: THREE.DoubleSide });
+  const chestNumber = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.1), chestNumberMat);
+  chestNumber.position.set(0, 0.25, 0.205);
+  chestNumber.rotation.x = -0.22;
+  torsoGroup.add(chestNumber);
+
   // Aerodynamic speed hump on upper back
   const humpGeo = new THREE.ConeGeometry(0.12, 0.30, 6);
   humpGeo.rotateX(Math.PI / 2);
@@ -373,7 +417,30 @@ export function createMotoGPBike(team, isPlayer = false) {
   const helmetGeo = new THREE.SphereGeometry(0.14, 16, 14);
   helmetGeo.scale(0.95, 1.1, 1.15);
   const helmetMesh = new THREE.Mesh(helmetGeo, helmetMat);
+  helmetMesh.castShadow = true;
+  helmetMesh.receiveShadow = true;
   headGroup.add(helmetMesh);
+
+  // Team-colored crown stripe, aerodynamic chin guard and subtle air vents.
+  const crownGeo = new THREE.BoxGeometry(0.032, 0.018, 0.22);
+  const crownStripe = new THREE.Mesh(crownGeo, suitAccentMat);
+  crownStripe.position.set(0, 0.154, -0.015);
+  crownStripe.castShadow = true;
+  headGroup.add(crownStripe);
+
+  const chinGeo = new THREE.SphereGeometry(0.105, 14, 10);
+  chinGeo.scale(0.92, 0.64, 0.88);
+  const chin = new THREE.Mesh(chinGeo, helmetMat);
+  chin.position.set(0, -0.075, 0.065);
+  headGroup.add(chin);
+
+  const ventGeo = new THREE.BoxGeometry(0.035, 0.018, 0.025);
+  for (const side of [-1, 1]) {
+    const vent = new THREE.Mesh(ventGeo, armorMat);
+    vent.position.set(side * 0.072, 0.09, 0.083);
+    vent.rotation.y = side * 0.18;
+    headGroup.add(vent);
+  }
 
   // Visor
   const visorGeo = new THREE.BoxGeometry(0.18, 0.08, 0.1);
@@ -395,6 +462,25 @@ export function createMotoGPBike(team, isPlayer = false) {
   rightArm.rotation.set(0.35, -0.15, 0.3);
   torsoGroup.add(rightArm);
 
+  const elbowGeo = new THREE.SphereGeometry(0.065, 12, 8);
+  const gloveGeo = new THREE.BoxGeometry(0.12, 0.075, 0.12);
+  for (const side of [-1, 1]) {
+    const elbow = new THREE.Mesh(elbowGeo, armorMat);
+    elbow.position.set(side * 0.22, 0.16, 0.31);
+    elbow.scale.set(1, 0.9, 1.1);
+    torsoGroup.add(elbow);
+
+    const glove = new THREE.Mesh(gloveGeo, armorMat);
+    glove.position.set(side * 0.25, 0.12, 0.43);
+    glove.rotation.y = side * 0.12;
+    torsoGroup.add(glove);
+
+    const gloveCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.052, 0.09, 10), suitAccentMat);
+    gloveCuff.position.set(side * 0.24, 0.12, 0.36);
+    gloveCuff.rotation.x = Math.PI / 2;
+    torsoGroup.add(gloveCuff);
+  }
+
   // Left Leg & Knee Slider
   const legGroupL = new THREE.Group();
   legGroupL.position.set(0.14, 0, 0.05);
@@ -405,6 +491,18 @@ export function createMotoGPBike(team, isPlayer = false) {
   leftThigh.position.set(0.04, -0.08, 0.08);
   leftThigh.rotation.set(0.7, 0.25, -0.2);
   legGroupL.add(leftThigh);
+
+  const kneePadGeo = new THREE.SphereGeometry(0.075, 12, 8);
+  const leftKneePad = new THREE.Mesh(kneePadGeo, armorMat);
+  leftKneePad.position.set(0.11, -0.13, 0.19);
+  leftKneePad.scale.set(1.25, 0.72, 0.85);
+  legGroupL.add(leftKneePad);
+
+  const bootGeo = new THREE.BoxGeometry(0.13, 0.15, 0.26);
+  const leftBoot = new THREE.Mesh(bootGeo, armorMat);
+  leftBoot.position.set(0.04, -0.27, 0.2);
+  leftBoot.rotation.x = -0.08;
+  legGroupL.add(leftBoot);
 
   const puckMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0.8 });
   const puckGeo = new THREE.BoxGeometry(0.05, 0.06, 0.03);
@@ -421,6 +519,16 @@ export function createMotoGPBike(team, isPlayer = false) {
   rightThigh.position.set(-0.04, -0.08, 0.08);
   rightThigh.rotation.set(0.7, -0.25, 0.2);
   legGroupR.add(rightThigh);
+
+  const rightKneePad = new THREE.Mesh(kneePadGeo, armorMat);
+  rightKneePad.position.set(-0.11, -0.13, 0.19);
+  rightKneePad.scale.set(1.25, 0.72, 0.85);
+  legGroupR.add(rightKneePad);
+
+  const rightBoot = new THREE.Mesh(bootGeo, armorMat);
+  rightBoot.position.set(-0.04, -0.27, 0.2);
+  rightBoot.rotation.x = -0.08;
+  legGroupR.add(rightBoot);
 
   const rightPuck = new THREE.Mesh(puckGeo, puckMat);
   rightPuck.position.set(-0.14, -0.16, 0.18);

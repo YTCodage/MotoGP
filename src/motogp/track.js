@@ -155,9 +155,16 @@ export class Circuit {
         1, uvU1
       );
 
-      for (let n = 0; n < 6; n++) {
-        roadNorms.push(0, 1, 0);
-      }
+      const n0 = s0.normal;
+      const n1 = s1.normal;
+      roadNorms.push(
+        n0.x, n0.y, n0.z,
+        n0.x, n0.y, n0.z,
+        n1.x, n1.y, n1.z,
+        n1.x, n1.y, n1.z,
+        n0.x, n0.y, n0.z,
+        n1.x, n1.y, n1.z
+      );
 
       // Curbs on corners
       const hasCurb = s0.curvature > 0.4 || s1.curvature > 0.4;
@@ -250,6 +257,44 @@ export class Circuit {
       gravelGeom.computeVertexNormals();
       this.group.add(new THREE.Mesh(gravelGeom, gravelMat));
     }
+
+    // Continuous safety walls with alternating red/white panels outside the gravel.
+    const barrierPositions = [];
+    const barrierColors = [];
+    const barrierOffset = halfW + curbW + this.runoffWidth + gravW + 0.8;
+    const whiteBarrier = new THREE.Color(0xe8e7e1);
+    const redBarrier = new THREE.Color(0xd62828);
+    for (let i = 0; i < segCount; i++) {
+      const s0 = this.samples[i];
+      const s1 = this.samples[i + 1];
+      const color = Math.floor(s0.dist / 8) % 2 === 0 ? whiteBarrier : redBarrier;
+      for (const side of [-1, 1]) {
+        const b0 = s0.point.clone().addScaledVector(s0.binormal, side * barrierOffset);
+        const b1 = s1.point.clone().addScaledVector(s1.binormal, side * barrierOffset);
+        const bottom0 = [b0.x, b0.y - 1.55, b0.z];
+        const top0 = [b0.x, b0.y + 1.1, b0.z];
+        const bottom1 = [b1.x, b1.y - 1.55, b1.z];
+        const top1 = [b1.x, b1.y + 1.1, b1.z];
+        barrierPositions.push(...bottom0, ...bottom1, ...top0, ...top0, ...bottom1, ...top1);
+        for (let vertex = 0; vertex < 6; vertex++) {
+          barrierColors.push(color.r, color.g, color.b);
+        }
+      }
+    }
+    const barrierGeom = new THREE.BufferGeometry();
+    barrierGeom.setAttribute('position', new THREE.Float32BufferAttribute(barrierPositions, 3));
+    barrierGeom.setAttribute('color', new THREE.Float32BufferAttribute(barrierColors, 3));
+    barrierGeom.computeVertexNormals();
+    const barrierMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.7,
+      metalness: 0.08,
+      side: THREE.DoubleSide
+    });
+    const barrierMesh = new THREE.Mesh(barrierGeom, barrierMat);
+    barrierMesh.castShadow = true;
+    barrierMesh.receiveShadow = true;
+    this.group.add(barrierMesh);
   }
 
   createRoadTexture() {
@@ -288,11 +333,14 @@ export class Circuit {
     ctx.fillRect(16, 0, 10, canvas.height);
     ctx.fillRect(canvas.width - 26, 0, 10, canvas.height);
 
-    // Subtle dashed center line
-    ctx.fillStyle = '#eeeeee';
-    for (let y = 0; y < canvas.height; y += 64) {
-      ctx.fillRect(canvas.width / 2 - 3, y, 6, 32);
+    // Faint longitudinal rubber streaks on the racing line; circuits have no road-center lane.
+    ctx.fillStyle = 'rgba(8, 9, 10, 0.12)';
+    for (const x of [canvas.width * 0.43, canvas.width * 0.48, canvas.width * 0.53, canvas.width * 0.58]) {
+      ctx.fillRect(x, 0, 3 + Math.random() * 5, canvas.height);
     }
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillRect(canvas.width * 0.04, 0, 3, canvas.height);
+    ctx.fillRect(canvas.width * 0.96, 0, 3, canvas.height);
 
     const texture = new THREE.CanvasTexture(canvas);
 
@@ -365,60 +413,149 @@ export class Circuit {
     return texture;
   }
 
-  buildScenery() {
-    // Vast ground terrain surrounding the track
-    const terrainGeo = new THREE.PlaneGeometry(3500, 3500, 32, 32);
-    terrainGeo.rotateX(-Math.PI / 2);
+  findTrackProjectionXZ(x, z) {
+    let minDistSq = Infinity;
+    let bestA = this.samples[0];
+    let bestB = this.samples[1];
+    let bestT = 0;
 
-    // Height deformation for rolling hills
-    const pos = terrainGeo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const vx = pos.getX(i);
-      const vz = pos.getZ(i);
-      // Gentle natural rolling hills
-      const distFromCenter = Math.sqrt(vx * vx + vz * vz);
-      if (distFromCenter > 400) {
-        const hill = Math.sin(vx * 0.003) * Math.cos(vz * 0.003) * 45 + Math.sin(vx * 0.008) * 18;
-        pos.setY(i, Math.max(0, hill) - 2);
-      } else {
-        pos.setY(i, -0.2);
+    for (let i = 0; i < this.numSamples; i++) {
+      const a = this.samples[i];
+      const b = this.samples[i + 1];
+      const dx = b.point.x - a.point.x;
+      const dz = b.point.z - a.point.z;
+      const lengthSq = dx * dx + dz * dz;
+      const t = lengthSq > 1e-8
+        ? THREE.MathUtils.clamp(((x - a.point.x) * dx + (z - a.point.z) * dz) / lengthSq, 0, 1)
+        : 0;
+      const nearestX = a.point.x + dx * t;
+      const nearestZ = a.point.z + dz * t;
+      const offsetX = x - nearestX;
+      const offsetZ = z - nearestZ;
+      const distSq = offsetX * offsetX + offsetZ * offsetZ;
+
+      if (distSq < minDistSq) {
+        minDistSq = distSq;
+        bestA = a;
+        bestB = b;
+        bestT = t;
       }
     }
+
+    const centerPoint = bestA.point.clone().lerp(bestB.point, bestT);
+    const tangent = bestA.tangent.clone().lerp(bestB.tangent, bestT).normalize();
+    const binormal = new THREE.Vector3().crossVectors(tangent, new THREE.Vector3(0, 1, 0)).normalize();
+    const distanceToTrack = Math.sqrt(minDistSq);
+    const lateralOffset = (x - centerPoint.x) * binormal.x + (z - centerPoint.z) * binormal.z;
+    let distOnTrack = bestA.dist + (bestB.dist - bestA.dist) * bestT;
+    if (distOnTrack >= this.totalLength) distOnTrack -= this.totalLength;
+
+    return {
+      centerPoint,
+      tangent,
+      binormal,
+      curvature: bestA.curvature + (bestB.curvature - bestA.curvature) * bestT,
+      distanceToTrack,
+      lateralOffset,
+      distOnTrack,
+      trackElevation: centerPoint.y
+    };
+  }
+
+  getTerrainHeightAt(x, z, projection = null) {
+    const baseHill = Math.sin(x * 0.0023) * Math.cos(z * 0.0021) * 22 +
+      Math.sin((x + z) * 0.0045) * 7 + Math.cos(z * 0.006) * 2;
+    const naturalGround = Math.max(-10, baseHill - 9);
+    const nearest = projection || this.findTrackProjectionXZ(x, z);
+    const roadSafeGround = nearest.trackElevation - 1.5;
+    const trackClearance = THREE.MathUtils.smoothstep(nearest.distanceToTrack, 42, 185);
+    return THREE.MathUtils.lerp(roadSafeGround, naturalGround, trackClearance);
+  }
+
+  buildScenery() {
+    // Fit the landscape to the selected circuit instead of leaving tracks outside a fixed plane.
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (let i = 0; i < this.numSamples; i += 3) {
+      const point = this.samples[i].point;
+      minX = Math.min(minX, point.x);
+      maxX = Math.max(maxX, point.x);
+      minZ = Math.min(minZ, point.z);
+      maxZ = Math.max(maxZ, point.z);
+    }
+    const centerX = (minX + maxX) * 0.5;
+    const centerZ = (minZ + maxZ) * 0.5;
+    const width = Math.max(3500, maxX - minX + 1200);
+    const depth = Math.max(3500, maxZ - minZ + 1200);
+    const segments = 128;
+    const terrainGeo = new THREE.PlaneGeometry(width, depth, segments, segments);
+    terrainGeo.rotateX(-Math.PI / 2);
+
+    const positions = terrainGeo.attributes.position;
+    const colors = new Float32Array(positions.count * 3);
+    const groundTint = new THREE.Color(this.def.groundColor || 0x335528);
+    const lowlandTint = new THREE.Color(0x263e24);
+    const highlandTint = new THREE.Color(0x77745c);
+    const vertexColor = new THREE.Color();
+    for (let i = 0; i < positions.count; i++) {
+      const worldX = positions.getX(i) + centerX;
+      const worldZ = positions.getZ(i) + centerZ;
+      const height = this.getTerrainHeightAt(worldX, worldZ);
+      positions.setY(i, height);
+
+      const altitudeBlend = THREE.MathUtils.smoothstep(height, 3, 20);
+      vertexColor.copy(lowlandTint).lerp(groundTint, 0.65).lerp(highlandTint, altitudeBlend * 0.48);
+      const noise = 0.93 + 0.07 * Math.sin(worldX * 0.031 + Math.cos(worldZ * 0.027));
+      vertexColor.multiplyScalar(noise);
+      colors[i * 3] = vertexColor.r;
+      colors[i * 3 + 1] = vertexColor.g;
+      colors[i * 3 + 2] = vertexColor.b;
+    }
+    terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     terrainGeo.computeVertexNormals();
 
     const terrainMat = new THREE.MeshStandardMaterial({
-      color: this.def.groundColor || 0x335528,
-      roughness: 0.95,
-      metalness: 0.05
+      vertexColors: true,
+      roughness: 0.96,
+      metalness: 0.0
     });
     const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
+    terrainMesh.position.set(centerX, 0, centerZ);
+    terrainMesh.receiveShadow = true;
     this.group.add(terrainMesh);
 
-    // Add 3D Trees along perimeter
-    const treeGeo = new THREE.ConeGeometry(4, 14, 6);
-    const trunkGeo = new THREE.CylinderGeometry(0.8, 1.0, 4, 6);
-    const foliageMat = new THREE.MeshStandardMaterial({ color: 0x1b4317, roughness: 0.8 });
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4a2e16, roughness: 0.9 });
+    // Place varied roadside trees along the actual circuit, never on the racing surface.
+    const treeGeo = new THREE.ConeGeometry(3.6, 13, 8);
+    const trunkGeo = new THREE.CylinderGeometry(0.35, 0.55, 4.5, 8);
+    const foliageMaterials = [
+      new THREE.MeshStandardMaterial({ color: 0x244b23, roughness: 0.88 }),
+      new THREE.MeshStandardMaterial({ color: 0x315a2b, roughness: 0.88 }),
+      new THREE.MeshStandardMaterial({ color: 0x466a33, roughness: 0.9 })
+    ];
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x49321e, roughness: 0.95 });
+    const outerTrackEdge = this.roadWidth * 0.5 + this.curbWidth + this.runoffWidth + this.gravelWidth;
 
-    for (let i = 0; i < 220; i++) {
-      const angle = (i / 220) * Math.PI * 2;
-      const rad = 350 + Math.random() * 450;
-      const x = Math.cos(angle) * rad;
-      const z = Math.sin(angle) * rad;
+    for (let i = 0; i < 300; i++) {
+      const sampleIndex = Math.floor(Math.random() * this.numSamples);
+      const sample = this.samples[sampleIndex];
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const offset = outerTrackEdge + 35 + Math.random() * 180;
+      const x = sample.point.x + sample.binormal.x * side * offset;
+      const z = sample.point.z + sample.binormal.z * side * offset;
+      const groundY = this.getTerrainHeightAt(x, z);
 
       const tree = new THREE.Group();
-      tree.position.set(x, 0, z);
+      tree.position.set(x, groundY, z);
+      tree.rotation.y = Math.random() * Math.PI * 2;
+      const scale = 0.72 + Math.random() * 0.82;
+      tree.scale.set(scale, scale, scale);
 
       const trunk = new THREE.Mesh(trunkGeo, trunkMat);
-      trunk.position.y = 2;
+      trunk.position.y = 2.25;
       tree.add(trunk);
 
-      const foliage = new THREE.Mesh(treeGeo, foliageMat);
-      foliage.position.y = 9;
+      const foliage = new THREE.Mesh(treeGeo, foliageMaterials[Math.floor(Math.random() * foliageMaterials.length)]);
+      foliage.position.y = 8.7;
       tree.add(foliage);
-
-      const scale = 0.8 + Math.random() * 0.6;
-      tree.scale.set(scale, scale, scale);
       this.group.add(tree);
     }
   }
@@ -561,44 +698,83 @@ export class Circuit {
   }
 
   buildGrandstands() {
-    // Grandstand along start straight and around key turns
+    // Tiered grandstands with individual spectator silhouettes instead of solid color blocks.
     const standLocations = [0.03, 0.08, 0.28, 0.65, 0.88];
-    const standMat = new THREE.MeshStandardMaterial({ color: 0x4a5568, roughness: 0.6 });
-    const roofMat = new THREE.MeshStandardMaterial({ color: 0xd90429, roughness: 0.4 });
-    const crowdMat = new THREE.MeshStandardMaterial({ color: 0xffcc00, roughness: 0.8 });
+    const standMat = new THREE.MeshStandardMaterial({ color: 0x4a5568, roughness: 0.72 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x25272b, roughness: 0.48, metalness: 0.35 });
+    const crowdMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82 });
+    const headMat = new THREE.MeshStandardMaterial({ color: 0xe8c5a4, roughness: 0.9 });
+    const crowdPalette = [0xd71920, 0x1261a0, 0xf5ce00, 0xf1f2f3, 0x22252a, 0x16835b, 0x7b2cbf];
+    const bodyGeo = new THREE.BoxGeometry(0.52, 0.72, 0.28);
+    const headGeo = new THREE.SphereGeometry(0.15, 8, 6);
+    const dummy = new THREE.Object3D();
 
-    standLocations.forEach(u => {
+    standLocations.forEach((u, standIndex) => {
       const sample = this.curve.getPointAt(u);
       const tangent = this.curve.getTangentAt(u).normalize();
-      const normal = new THREE.Vector3(0, 1, 0);
-      const right = new THREE.Vector3().crossVectors(tangent, normal).normalize();
-
+      const right = new THREE.Vector3().crossVectors(tangent, new THREE.Vector3(0, 1, 0)).normalize();
       const stand = new THREE.Group();
-      const standPos = sample.clone().addScaledVector(right, (this.roadWidth * 0.5 + 16));
-      stand.position.copy(standPos);
+      stand.position.copy(sample).addScaledVector(right, this.roadWidth * 0.5 + 18);
 
-      // Bleachers steps
-      for (let step = 0; step < 6; step++) {
-        const stepGeo = new THREE.BoxGeometry(45, 1.2, 3.5);
-        const stepMesh = new THREE.Mesh(stepGeo, standMat);
-        stepMesh.position.set(0, step * 1.2 + 0.6, step * 2.8);
+      for (let row = 0; row < 6; row++) {
+        const stepMesh = new THREE.Mesh(new THREE.BoxGeometry(45, 1.05, 3.2), standMat);
+        stepMesh.position.set(0, row * 1.15 + 0.52, row * 2.75);
+        stepMesh.castShadow = true;
+        stepMesh.receiveShadow = true;
         stand.add(stepMesh);
-
-        // Crowd on steps (colorful randomized spectator blocks)
-        const crowdGeo = new THREE.BoxGeometry(42, 1.4, 2.2);
-        const crowdMesh = new THREE.Mesh(crowdGeo, crowdMat);
-        crowdMesh.position.set(0, step * 1.2 + 1.8, step * 2.8);
-        stand.add(crowdMesh);
       }
 
-      // Roof Canopy
-      const roofGeo = new THREE.BoxGeometry(48, 0.6, 22);
-      const roofMesh = new THREE.Mesh(roofGeo, roofMat);
-      roofMesh.position.set(0, 10.5, 9);
-      roofMesh.rotation.x = 0.15;
-      stand.add(roofMesh);
+      const spectatorCount = 6 * 24;
+      const spectators = new THREE.InstancedMesh(bodyGeo, crowdMat, spectatorCount);
+      const heads = new THREE.InstancedMesh(headGeo, headMat, spectatorCount);
+      spectators.castShadow = false;
+      heads.castShadow = false;
+      let index = 0;
+      for (let row = 0; row < 6; row++) {
+        for (let column = 0; column < 24; column++) {
+          const x = -20.5 + column * 1.78 + (Math.random() - 0.5) * 0.28;
+          const y = row * 1.15 + 1.35;
+          const z = row * 2.75 + (Math.random() - 0.5) * 0.35;
+          const bodyScale = 0.8 + Math.random() * 0.35;
+          dummy.position.set(x, y, z);
+          dummy.rotation.set((Math.random() - 0.5) * 0.12, (Math.random() - 0.5) * 0.2, (Math.random() - 0.5) * 0.12);
+          dummy.scale.set(bodyScale, bodyScale, bodyScale);
+          dummy.updateMatrix();
+          spectators.setMatrixAt(index, dummy.matrix);
+          spectators.setColorAt(index, new THREE.Color(crowdPalette[Math.floor(Math.random() * crowdPalette.length)]));
 
-      // Rotate to face track
+          dummy.position.set(x, y + 0.48, z + 0.02);
+          dummy.scale.setScalar(bodyScale);
+          dummy.updateMatrix();
+          heads.setMatrixAt(index, dummy.matrix);
+          heads.setColorAt(index, new THREE.Color(0xc99570 + Math.floor(Math.random() * 0x303030)));
+          index++;
+        }
+      }
+      spectators.instanceMatrix.needsUpdate = true;
+      heads.instanceMatrix.needsUpdate = true;
+      if (spectators.instanceColor) spectators.instanceColor.needsUpdate = true;
+      if (heads.instanceColor) heads.instanceColor.needsUpdate = true;
+      stand.add(spectators, heads);
+
+      // Steel roof frame, canopy, and a circuit-name fascia visible from the racing line.
+      const supportMat = new THREE.MeshStandardMaterial({ color: 0x53575c, roughness: 0.5, metalness: 0.65 });
+      for (const x of [-23, 23]) {
+        const support = new THREE.Mesh(new THREE.BoxGeometry(0.38, 9.4, 0.38), supportMat);
+        support.position.set(x, 4.7, 9);
+        stand.add(support);
+      }
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(49, 0.55, 21), roofMat);
+      roof.position.set(0, 10.1, 9);
+      roof.rotation.x = 0.12;
+      roof.castShadow = true;
+      stand.add(roof);
+
+      const fasciaTex = this.createSponsorBannerTexture(standIndex === 0 ? this.def.name.toUpperCase() : 'MOTOGP');
+      const fascia = new THREE.Mesh(new THREE.PlaneGeometry(44, 1.35), new THREE.MeshBasicMaterial({ map: fasciaTex }));
+      fascia.position.set(0, 9.15, -0.1);
+      stand.add(fascia);
+
       stand.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), tangent);
       this.group.add(stand);
     });
@@ -719,32 +895,13 @@ export class Circuit {
     this.rainPoints.geometry.attributes.position.needsUpdate = true;
   }
 
-  // Quick projection of 3D point onto track spline
+  // Project horizontally so hills cannot make the bike snap to another part of a 3D loop.
   projectPoint(worldPos) {
-    // Find closest sample index
-    let minDistSq = Infinity;
-    let bestIdx = 0;
-    const n = this.samples.length;
-
-    for (let i = 0; i < n; i++) {
-      const dSq = worldPos.distanceToSquared(this.samples[i].point);
-      if (dSq < minDistSq) {
-        minDistSq = dSq;
-        bestIdx = i;
-      }
-    }
-
-    const s = this.samples[bestIdx];
-    const diff = new THREE.Vector3().subVectors(worldPos, s.point);
-    const lateralOffset = diff.dot(s.binormal);
-    const forwardOffset = diff.dot(s.tangent);
-    const distOnTrack = (s.dist + forwardOffset + this.totalLength) % this.totalLength;
-    const u = distOnTrack / this.totalLength;
-
-    // Surface detection
-    const absLat = Math.abs(lateralOffset);
-    let surface = 'tarmac';
+    const nearest = this.findTrackProjectionXZ(worldPos.x, worldPos.z);
+    const u = nearest.distOnTrack / this.totalLength;
+    const absLat = Math.abs(nearest.lateralOffset);
     const halfW = this.roadWidth * 0.5;
+    let surface = 'tarmac';
 
     if (absLat < halfW) {
       surface = 'tarmac';
@@ -752,29 +909,17 @@ export class Circuit {
       surface = 'curb';
     } else if (absLat < halfW + this.curbWidth + this.runoffWidth) {
       surface = 'runoff';
-    } else if (absLat < halfW + this.curbWidth + this.gravelWidth) {
+    } else if (absLat < halfW + this.curbWidth + this.runoffWidth + this.gravelWidth) {
       surface = 'gravel';
     } else {
       surface = 'barrier';
     }
 
-    // Determine Sector (S1: 0-0.33, S2: 0.33-0.66, S3: 0.66-1.0)
     let sector = 1;
     if (u > 0.66) sector = 3;
     else if (u > 0.33) sector = 2;
 
-    return {
-      u,
-      distOnTrack,
-      lateralOffset,
-      surface,
-      sector,
-      centerPoint: s.point,
-      tangent: s.tangent,
-      binormal: s.binormal,
-      curvature: s.curvature,
-      trackElevation: s.point.y
-    };
+    return { ...nearest, u, surface, sector };
   }
 
   // Target racing line speed based on curvature (used for AI and Racing Line HUD guide)

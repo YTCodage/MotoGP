@@ -11,7 +11,7 @@ export class BikePhysics {
     this.pos = new THREE.Vector3(0, 0, 0);
     this.yaw = 0;
     this.speedKmh = 0;
-    this.leanAngle = 0; // rad (positive = lean right, negative = lean left)
+    this.leanAngle = 0; // rad (positive = lean left, negative = lean right)
     this.steerAngle = 0;
     this.pitchAngle = 0;
 
@@ -54,10 +54,11 @@ export class BikePhysics {
     const right = new THREE.Vector3().crossVectors(tangent, new THREE.Vector3(0, 1, 0)).normalize();
 
     this.pos.copy(pt).addScaledVector(right, lateralOffset);
-    this.pos.y = pt.y + 0.35;
+    this.pos.y = pt.y + PHYSICS_CONFIG.bikeRideHeight;
 
-    // Heading from tangent
+    // Heading and pitch follow the 3D track tangent.
     this.yaw = Math.atan2(-tangent.z, tangent.x) + Math.PI / 2;
+    this.pitchAngle = Math.atan2(tangent.y, Math.hypot(tangent.x, tangent.z));
     this.speedKmh = 0;
     this.leanAngle = 0;
     this.steerAngle = 0;
@@ -204,14 +205,14 @@ export class BikePhysics {
 
     this.steerAngle = steer * 0.25;
 
-    // Positive lean and positive yaw both represent a right turn.
+    // Positive steering, lean and yaw consistently represent a left turn in the +Z-forward world.
     // tan(lean) = v * yawRate / g  =>  yawRate = g * tan(lean) / v
     if (this.speedKmh > 5.0) {
       const g = 9.81;
-      const turnRate = (g * Math.tan(this.leanAngle) / Math.max(2.5, newSpeedMps)) * grip;
+      const turnRate = (g * Math.tan(this.leanAngle) / Math.max(2.5, newSpeedMps)) * grip * PHYSICS_CONFIG.steeringResponse;
       this.yaw += turnRate * dt;
     } else if (steer !== 0 && this.speedKmh > 0.5) {
-      this.yaw += steer * 0.8 * dt;
+      this.yaw += steer * PHYSICS_CONFIG.lowSpeedTurnRate * dt;
     }
 
     // 7. POSITION UPDATE
@@ -220,15 +221,29 @@ export class BikePhysics {
 
     this.pos.x += forwardX * newSpeedMps * dt;
     this.pos.z += forwardZ * newSpeedMps * dt;
-    this.pos.y = proj.trackElevation + 0.35; // Stay on track surface elevation
+
+    // Resolve the next position, not the previous frame, so high-speed bikes cannot tunnel through barriers.
+    let groundedProjection = this.circuit.projectPoint(this.pos);
+    if (groundedProjection.surface === 'barrier') {
+      const barrierLimit = this.circuit.roadWidth * 0.5 + this.circuit.curbWidth +
+        this.circuit.runoffWidth + this.circuit.gravelWidth - 0.6;
+      const safeOffset = Math.max(-barrierLimit, Math.min(barrierLimit, groundedProjection.lateralOffset));
+      this.pos.x = groundedProjection.centerPoint.x + groundedProjection.binormal.x * safeOffset;
+      this.pos.z = groundedProjection.centerPoint.z + groundedProjection.binormal.z * safeOffset;
+      this.speedKmh *= 0.72;
+      groundedProjection = this.circuit.projectPoint(this.pos);
+    }
+
+    const terrainY = typeof this.circuit.getTerrainHeightAt === 'function'
+      ? this.circuit.getTerrainHeightAt(this.pos.x, this.pos.z, groundedProjection)
+      : -Infinity;
+    this.pos.y = Math.max(groundedProjection.trackElevation, terrainY) + PHYSICS_CONFIG.bikeRideHeight;
+    this.trackDistance = groundedProjection.distOnTrack;
+    this.surface = groundedProjection.surface;
+    const trackTangent = groundedProjection.tangent;
+    this.pitchAngle = Math.atan2(trackTangent.y, Math.hypot(trackTangent.x, trackTangent.z));
 
     // 8. BARRIER COLLISION / RUNOFF PUSHBACK
-    if (this.surface === 'barrier') {
-      // Rebound bike back towards track center
-      const pushDir = proj.binormal.clone().multiplyScalar(proj.lateralOffset > 0 ? -1 : 1);
-      this.pos.addScaledVector(pushDir, 1.2);
-      this.speedKmh *= 0.5; // Decelerate on impact
-    }
 
     // 9. TIRE SLIDE & KNEE DRAGGING SPARKS
     const absLeanDeg = Math.abs(this.leanAngle) * (180 / Math.PI);
@@ -236,7 +251,7 @@ export class BikePhysics {
     this.tireSlide = (brake > 0.7 && this.speedKmh > 50) ? 0.8 : (absLeanDeg > 58 ? 0.5 : 0.0);
 
     // 10. LAP TIMING & CHECKPOINTS
-    this.updateLapTiming(dt, proj);
+    this.updateLapTiming(dt, groundedProjection);
   }
 
   updateLapTiming(dt, proj) {

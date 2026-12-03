@@ -32,6 +32,7 @@ export class AIRider {
     const startU = (this.circuit.totalLength + backDist) % this.circuit.totalLength;
     this.physics.resetToTrack(startU, lateral);
     this.model.root.position.copy(this.physics.pos);
+    this.model.root.rotation.x = -this.physics.pitchAngle;
     this.model.root.rotation.y = this.physics.yaw;
   }
 
@@ -101,6 +102,7 @@ export class AIRider {
 
     // 6. Update 3D Model visual position & leaning
     this.model.root.position.copy(phys.pos);
+    this.model.root.rotation.x = -phys.pitchAngle;
     this.model.root.rotation.y = phys.yaw;
     this.model.update(phys.leanAngle, phys.steerAngle, phys.speedKmh, throttle, brake, phys.sparking);
   }
