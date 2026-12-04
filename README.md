@@ -19,7 +19,9 @@ Jeu de simulation et de course MotoGP en 3D jouable directement dans votre navig
   3. 🇪🇸 **Circuit Ricardo Tormo Valencia** (Amphithéâtre stadium)
 - **8 Écuries & Pilotes officiels** : Bagnaia (#63), Quartararo (#20), Marc Márquez (#93), Martín (#89), Binder (#33), Espargaró (#41), Bezzecchi (#72), Acosta (#31).
 - **Moteur Audio procédural** : Rugissement de moteur 4-temps V4 haute fidélité, détonations au passage des rapports (*quickshifter*), sifflement du vent et crissement de pneus.
-- **Rendu de course cinéma** : Éclairage ACES, textures calibrées en sRGB et ombres douces dynamiques sur la moto.
+- **Rendu de course cinéma** : Éclairage ACES, textures calibrées en sRGB, carénages vernis à reflets, feu stop dynamique et ombres douces.
+- **Pilote animé & chutes visuelles** : Le pilote accompagne l’inclinaison; en cas de chute, la moto glisse, projette des étincelles et de la poussière, avec secousse caméra et impact sonore.
+- **Commentateur & coach vocal** : Annonces de départ, météo, tours, chutes et arrivée; demande un conseil contextuel à Marc depuis la radio HUD. Voix françaises de synthèse fournies par le navigateur, avec sous-titres si la synthèse vocale n’est pas disponible. La voix de Marc est générique, pas une imitation de Marc Márquez.
 - **Caméras pilotables** : Première et troisième personne, travelling latéral et réglage du recul par molette, glisser-déposer, touches ou commandes HUD.
 - **Météo changeante & stratégie** : Une averse peut tomber sans prévenir; les slicks perdent de l'adhérence sur piste mouillée et le risque de chute augmente.
 - **Pit lane / garage** : Huit boxes visuels près du départ/arrivée; à moins de 45 km/h, change d'écurie/moto ou passe des slicks aux pneus pluie avec `B`.

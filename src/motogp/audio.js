@@ -304,6 +304,47 @@ export class AudioEngine {
     } catch (e) {}
   }
 
+  playCrashImpact() {
+    if (!this.ctx || this.isMuted) return;
+    const now = this.ctx.currentTime;
+    try {
+      const duration = 0.32;
+      const length = Math.floor(this.ctx.sampleRate * duration);
+      const buffer = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
+      const samples = buffer.getChannelData(0);
+      for (let i = 0; i < length; i++) {
+        const decay = Math.exp(-i / (length * 0.2));
+        samples[i] = (Math.random() * 2 - 1) * decay;
+      }
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = buffer;
+      const scrape = this.ctx.createBiquadFilter();
+      scrape.type = 'lowpass';
+      scrape.frequency.setValueAtTime(1250, now);
+      scrape.frequency.exponentialRampToValueAtTime(260, now + duration);
+      const scrapeGain = this.ctx.createGain();
+      scrapeGain.gain.setValueAtTime(0.38, now);
+      scrapeGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+      noise.connect(scrape);
+      scrape.connect(scrapeGain);
+      scrapeGain.connect(this.masterGain);
+      noise.start(now);
+      noise.stop(now + duration);
+
+      const thump = this.ctx.createOscillator();
+      const thumpGain = this.ctx.createGain();
+      thump.type = 'sine';
+      thump.frequency.setValueAtTime(112, now);
+      thump.frequency.exponentialRampToValueAtTime(42, now + 0.19);
+      thumpGain.gain.setValueAtTime(0.42, now);
+      thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+      thump.connect(thumpGain);
+      thumpGain.connect(this.masterGain);
+      thump.start(now);
+      thump.stop(now + 0.23);
+    } catch (e) {}
+  }
+
   playCheckeredFlag() {
     if (!this.ctx || this.isMuted) return;
     const now = this.ctx.currentTime;

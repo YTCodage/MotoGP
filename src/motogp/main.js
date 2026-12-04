@@ -284,6 +284,7 @@ window.addEventListener('DOMContentLoaded', () => {
     const btnQuitMenu = document.getElementById('btn-quit-menu');
     if (btnQuitMenu) {
       btnQuitMenu.addEventListener('click', () => {
+        game.voiceDirector.cancel();
         document.getElementById('pause-modal').style.display = 'none';
         document.getElementById('hud-layer').style.display = 'none';
         document.getElementById('main-menu').style.display = 'flex';
@@ -303,6 +304,7 @@ window.addEventListener('DOMContentLoaded', () => {
     const btnResultsMenu = document.getElementById('btn-results-menu');
     if (btnResultsMenu) {
       btnResultsMenu.addEventListener('click', () => {
+        game.voiceDirector.cancel();
         document.getElementById('results-modal').style.display = 'none';
         document.getElementById('hud-layer').style.display = 'none';
         document.getElementById('main-menu').style.display = 'flex';

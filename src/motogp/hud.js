@@ -43,6 +43,22 @@ export class MotoGP_HUD {
         <div id="hud-alert" class="hud-alert-msg"></div>
       </div>
 
+      <!-- LIVE RACE RADIO: SPOKEN COMMENTARY AND MARC'S COACHING -->
+      <section id="team-radio" data-speaker="commentator" aria-label="Radio de course">
+        <div class="team-radio-header">
+          <span class="team-radio-brand"><i aria-hidden="true"></i> RADIO COURSE</span>
+          <button id="radio-voice-toggle" type="button" aria-pressed="true">🔊 VOIX ON</button>
+        </div>
+        <div id="radio-speaker">COMMENTATEUR</div>
+        <p id="radio-caption" aria-live="polite">Le direct et les conseils de pilotage arrivent ici.</p>
+        <div class="team-radio-actions">
+          <button id="radio-advice-button" type="button">CONSEIL DE MARC</button>
+          <button id="radio-repeat-button" type="button" aria-label="Répéter le dernier message" title="Répéter le dernier message">↻</button>
+        </div>
+        <small class="team-radio-footnote">Voix de synthèse du navigateur · pas une imitation de la voix réelle de Marc Márquez</small>
+      </section>
+      <div id="crash-vignette" aria-hidden="true"></div>
+
       <!-- BOTTOM RIGHT: SPEEDOMETER & TELEMETRY -->
       <div id="hud-dashboard">
         <div class="dash-rpm-bar">
@@ -377,6 +393,41 @@ export class MotoGP_HUD {
     this.alertTimer = setTimeout(() => {
       el.classList.remove('visible');
     }, durationMs);
+  }
+
+  setVoiceEnabled(enabled, supported = true) {
+    const button = document.getElementById('radio-voice-toggle');
+    if (!button) return;
+    button.disabled = !supported;
+    button.setAttribute('aria-pressed', String(Boolean(supported && enabled)));
+    button.textContent = supported ? (enabled ? '🔊 VOIX ON' : '🔇 VOIX OFF') : 'TEXTE SEUL';
+    button.title = supported
+      ? 'Activer ou couper la voix de synthèse'
+      : 'La synthèse vocale n’est pas disponible dans ce navigateur; les sous-titres restent actifs.';
+  }
+
+  showVoiceMessage(message) {
+    const radio = document.getElementById('team-radio');
+    const speaker = document.getElementById('radio-speaker');
+    const caption = document.getElementById('radio-caption');
+    if (radio) radio.dataset.speaker = message.speaker === 'marc' ? 'marc' : 'commentator';
+    if (speaker) speaker.textContent = message.label || (message.speaker === 'marc' ? 'MARC · INSTRUCTEUR' : 'COMMENTATEUR');
+    if (caption) {
+      caption.textContent = message.text;
+      caption.classList.remove('radio-caption-arrive');
+      void caption.offsetWidth;
+      caption.classList.add('radio-caption-arrive');
+    }
+  }
+
+  triggerCrashEffect() {
+    const vignette = document.getElementById('crash-vignette');
+    if (!vignette) return;
+    vignette.classList.remove('active');
+    void vignette.offsetWidth;
+    vignette.classList.add('active');
+    clearTimeout(this.crashEffectTimer);
+    this.crashEffectTimer = setTimeout(() => vignette.classList.remove('active'), 900);
   }
 
   formatTime(sec) {

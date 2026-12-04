@@ -1819,3 +1819,107 @@ html, body {
   .results-actions { flex-direction: column !important; }
   .results-actions .btn-modal { flex-basis: auto; }
 }
+
+/* LIVE TEAM RADIO, SYNTHESIZED FRENCH VOICES AND CRASH IMPACT */
+#team-radio {
+  position: absolute;
+  top: 102px;
+  right: 20px;
+  z-index: 5;
+  width: min(318px, calc(100vw - 32px));
+  padding: 11px 12px 9px;
+  overflow: hidden;
+  border: 1px solid rgba(0, 210, 190, 0.38);
+  border-left: 3px solid var(--mgp-accent);
+  border-radius: 8px;
+  color: #f4f6f8;
+  background: linear-gradient(135deg, rgba(12, 18, 22, 0.94), rgba(24, 28, 34, 0.82));
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.36), inset 0 0 24px rgba(0, 210, 190, 0.035);
+  backdrop-filter: blur(12px);
+  pointer-events: auto;
+}
+
+#team-radio[data-speaker="marc"] {
+  border-color: rgba(255, 214, 0, 0.52);
+  border-left-color: #ffd600;
+}
+
+.team-radio-header,
+.team-radio-brand,
+.team-radio-actions {
+  display: flex;
+  align-items: center;
+}
+
+.team-radio-header { justify-content: space-between; gap: 8px; }
+.team-radio-brand { gap: 7px; color: #c6d1d8; font: 900 9px/1 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; letter-spacing: 1.25px; }
+.team-radio-brand i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ff3d4f;
+  box-shadow: 0 0 10px rgba(255, 61, 79, 0.85);
+  animation: radioLivePulse 1.2s ease-in-out infinite alternate;
+}
+
+#radio-voice-toggle,
+#radio-advice-button,
+#radio-repeat-button {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.07);
+  font: 800 9px/1.1 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  letter-spacing: 0.4px;
+  cursor: pointer;
+}
+
+#radio-voice-toggle { padding: 6px 8px; }
+#radio-voice-toggle[aria-pressed="true"] { border-color: rgba(0, 210, 190, 0.5); color: #7ff2e5; }
+#radio-voice-toggle:disabled { color: #89929b; cursor: not-allowed; }
+#radio-speaker { margin-top: 9px; color: var(--mgp-accent); font: 900 9px/1 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; letter-spacing: 1px; }
+#team-radio[data-speaker="marc"] #radio-speaker { color: #ffd600; }
+#radio-caption { min-height: 34px; margin: 5px 0 8px; color: #e6eaed; font: 12px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+.radio-caption-arrive { animation: radioCaptionIn 240ms ease-out; }
+.team-radio-actions { gap: 6px; }
+#radio-advice-button { flex: 1; padding: 7px 8px; border-color: rgba(255, 214, 0, 0.35); color: #ffe77a; text-align: left; }
+#radio-advice-button:hover { background: rgba(255, 214, 0, 0.13); }
+#radio-repeat-button { width: 28px; height: 27px; font-size: 15px; }
+.team-radio-footnote { display: block; margin-top: 7px; color: #7f8991; font: 8px/1.3 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+
+@keyframes radioLivePulse { to { opacity: 0.4; transform: scale(0.82); } }
+@keyframes radioCaptionIn { from { opacity: 0.25; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+
+#crash-vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  opacity: 0;
+  pointer-events: none;
+}
+
+#crash-vignette.active { animation: crashImpactFlash 850ms ease-out both; }
+
+@keyframes crashImpactFlash {
+  0% { opacity: 0; background: rgba(190, 8, 12, 0.03); box-shadow: inset 0 0 0 rgba(255, 30, 20, 0); }
+  12% { opacity: 1; background: rgba(190, 8, 12, 0.2); box-shadow: inset 0 0 100px rgba(255, 30, 20, 0.78); }
+  44% { opacity: 0.78; background: rgba(190, 8, 12, 0.08); box-shadow: inset 0 0 70px rgba(255, 30, 20, 0.42); }
+  100% { opacity: 0; background: transparent; box-shadow: inset 0 0 0 rgba(255, 30, 20, 0); }
+}
+
+@media (max-width: 900px) {
+  #team-radio { top: 94px; right: 14px; width: min(280px, calc(100vw - 28px)); }
+  #radio-caption { min-height: 30px; font-size: 11px; }
+}
+
+@media (max-width: 700px) {
+  #team-radio { top: 82px; right: 10px; width: min(256px, calc(100vw - 20px)); padding: 9px 10px 8px; }
+  #radio-caption { min-height: 28px; margin: 4px 0 6px; font-size: 10px; }
+  .team-radio-footnote { font-size: 7px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .team-radio-brand i { animation: none; }
+  .radio-caption-arrive { animation: none; }
+  #crash-vignette.active { animation-duration: 180ms; }
+}

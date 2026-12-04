@@ -16,6 +16,7 @@ import {
 import { CameraManager } from '../src/motogp/camera.js';
 import { getRaceGridPlan, isWithinPitWindow, MotoGPGame } from '../src/motogp/game.js';
 import { Circuit } from '../src/motogp/track.js';
+import { getMarcAdvice, RaceVoiceDirector } from '../src/motogp/voice.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -51,6 +52,51 @@ assert(htmlContent.includes('id="btn-celebrate"'), 'La célébration d’après-
 assert(htmlContent.includes('assets/motogp.bundle.js'), 'Script bundle non lié');
 console.log('✓ Page index.html validée (Accueil, Canvas, HUD, Menus, Modals)');
 
+const hudSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'motogp', 'hud.js'), 'utf8');
+assert(hudSource.includes('id="team-radio"'), 'La radio de course doit être intégrée au HUD');
+assert(hudSource.includes('id="radio-advice-button"'), 'Le bouton de conseil de Marc doit être disponible');
+assert(hudSource.includes('id="crash-vignette"'), 'L’effet de chute doit avoir son overlay dédié');
+const wetAdvice = getMarcAdvice({ weatherRain: true, tireType: 'slick' });
+assert.strictEqual(wetAdvice.key, 'wet-slicks', 'Marc doit repérer les slicks sous la pluie');
+assert.match(wetAdvice.text, /pneus pluie.*B/i, 'Le conseil pluie doit indiquer le changement de pneus au box');
+assert.strictEqual(getMarcAdvice({ fallRiskMeter: 0.8 }).key, 'high-fall-risk',
+  'Marc doit réagir à un risque de chute élevé');
+
+const voiceMessages = [];
+const textOnlyRadio = new RaceVoiceDirector({
+  windowRef: null,
+  storage: null,
+  onMessage: message => voiceMessages.push(message)
+});
+assert.strictEqual(textOnlyRadio.supported, false, 'Le mode sous-titres doit fonctionner sans API vocale');
+assert.strictEqual(textOnlyRadio.say('marc', 'Garde une trajectoire propre.'), false);
+assert.strictEqual(voiceMessages.at(-1).speaker, 'marc', 'Le conseil doit rester visible même sans synthèse vocale');
+
+const spokenUtterances = [];
+const frenchVoices = [
+  { name: 'French Broadcast Voice', lang: 'fr-FR' },
+  { name: 'French Coach Voice', lang: 'fr-CA' }
+];
+class MockSpeechUtterance {
+  constructor(text) { this.text = text; }
+}
+const mockSpeechSynthesis = {
+  getVoices: () => frenchVoices,
+  addEventListener: () => {},
+  cancel: () => {},
+  speak: utterance => { spokenUtterances.push(utterance); utterance.onend?.(); }
+};
+const speechRadio = new RaceVoiceDirector({
+  windowRef: { speechSynthesis: mockSpeechSynthesis, SpeechSynthesisUtterance: MockSpeechUtterance },
+  storage: { getItem: () => null, setItem: () => {} }
+});
+assert.strictEqual(speechRadio.say('commentator', 'Les feux s’éteignent, c’est parti !'), true);
+assert.strictEqual(speechRadio.say('marc', 'Freine moto droite.'), true);
+assert.strictEqual(spokenUtterances.length, 2, 'Le commentateur et Marc doivent être synthétisés sans se couper');
+assert.strictEqual(spokenUtterances[0].voice, frenchVoices[0], 'Le commentateur doit choisir une voix française');
+assert.strictEqual(spokenUtterances[1].voice, frenchVoices[1], 'L’instructeur doit prendre une autre voix française si disponible');
+console.log('✓ Radio vocale française, conseils contextuels et sous-titres sans voix validés');
+
 const cssPath = path.join(__dirname, '..', 'assets', 'motogp.css');
 assert(fs.existsSync(cssPath), 'assets/motogp.css doit exister');
 const cssContent = fs.readFileSync(cssPath, 'utf8');
@@ -81,7 +127,6 @@ assert.strictEqual(dynamicWeatherProbe.updateDynamicWeather(0.016), true, 'L’a
 assert(dynamicWeatherProbe.circuit.weather.rain, 'La météo variable doit activer la pluie sur la piste');
 assert.match(dynamicWeatherProbe.weatherAlert, /averse/i, 'Le joueur doit être averti de la pluie surprise');
 
-const hudSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'motogp', 'hud.js'), 'utf8');
 assert(hudSource.includes("const dir = deg > 2 ? 'G' : (deg < -2 ? 'D' : '');"),
   'Le HUD doit afficher la bonne direction d’inclinaison');
 assert(hudSource.includes('id="telem-tires"'), 'Le HUD doit rappeler le type de pneus sélectionné');
@@ -326,6 +371,23 @@ try {
     assert(riderLimbs.every(segment => Math.abs(segment.scale.y - 1) < 0.0001),
       'Les membres du pilote doivent rester à leur longueur nominale pendant le pilotage dynamique');
   }
+  assert.strictEqual(dimensionModel.brakeLightMat.emissiveIntensity, 2.4,
+    'Le feu arrière doit s’intensifier au freinage');
+  dimensionModel.startCrash(-1);
+  const crashPhysicsProbe = { crashed: true, yaw: 0, pos: new THREE.Vector3(10, 1, 20) };
+  for (let i = 0; i < 3; i++) dimensionModel.updateCrashAnimation(0.1, crashPhysicsProbe);
+  assert(Math.abs(dimensionModel.bikeBody.rotation.z) > 1.4, 'La moto doit basculer visiblement pendant la chute');
+  assert(dimensionModel.root.position.distanceTo(crashPhysicsProbe.pos) > 0.2,
+    'La moto doit glisser au lieu de rester figée sur place');
+  assert(dimensionModel.crashSparks.visible && dimensionModel.crashDust.visible,
+    'La chute doit produire des étincelles et un nuage de poussière');
+  crashPhysicsProbe.crashed = false;
+  for (let i = 0; i < 6; i++) dimensionModel.updateCrashAnimation(0.1, crashPhysicsProbe);
+  assert(!dimensionModel.crashAnimation.active, 'L’animation doit se terminer après le relèvement');
+  assert(dimensionModel.root.position.distanceTo(crashPhysicsProbe.pos) < 0.001,
+    'Le pilote et la moto doivent revenir à la position de remise en piste');
+  assert(!dimensionModel.crashSparks.visible && !dimensionModel.crashDust.visible,
+    'Les particules doivent s’éteindre après le relèvement');
 } finally {
   if (originalDocument === undefined) delete globalThis.document;
   else globalThis.document = originalDocument;

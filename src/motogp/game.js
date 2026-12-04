@@ -8,6 +8,7 @@ import { AIRider } from './ai.js';
 import { CameraManager } from './camera.js';
 import { MotoGP_HUD } from './hud.js';
 import { AudioEngine } from './audio.js';
+import { getMarcAdvice, RaceVoiceDirector } from './voice.js';
 
 export function getRaceGridPlan(gridPosition = 1, slotCount = 8) {
   const totalSlots = Math.max(1, Math.min(8, Math.trunc(Number(slotCount) || 8)));
@@ -54,6 +55,14 @@ export class MotoGPGame {
     this.sunLight = null;
     this.cameraDrag = null;
     this.audio = new AudioEngine();
+    this.voiceDirector = new RaceVoiceDirector({
+      onMessage: message => this.hud?.showVoiceMessage(message)
+    });
+    this.lastCommentedLap = 1;
+    this.lastCoachAdviceKey = null;
+    this.coachCooldown = 0;
+    this.crashShakeTimer = 0;
+    this.crashShakeElapsed = 0;
 
     // Entities
     this.playerPhysics = null;
@@ -246,6 +255,57 @@ export class MotoGPGame {
     if (button) button.addEventListener('click', () => this.openGarage());
   }
 
+  setupVoiceControls() {
+    if (!this.hud || !this.voiceDirector) return;
+    this.hud.setVoiceEnabled(this.voiceDirector.enabled, this.voiceDirector.supported);
+
+    const voiceButton = document.getElementById('radio-voice-toggle');
+    if (voiceButton) {
+      voiceButton.addEventListener('click', () => {
+        const enabled = this.voiceDirector.toggleEnabled();
+        this.hud.setVoiceEnabled(enabled, this.voiceDirector.supported);
+        if (enabled) {
+          this.voiceDirector.say('commentator', 'La radio est ouverte. Je reprends le direct.', { interrupt: true });
+        } else {
+          this.hud.showVoiceMessage({
+            speaker: 'commentator',
+            label: 'RADIO EN TEXTE',
+            text: 'Voix coupée. Les annonces et les conseils restent affichés ici.'
+          });
+        }
+      });
+    }
+
+    const adviceButton = document.getElementById('radio-advice-button');
+    if (adviceButton) adviceButton.addEventListener('click', () => {
+      this.offerMarcAdvice({ force: true, interrupt: true });
+    });
+
+    const repeatButton = document.getElementById('radio-repeat-button');
+    if (repeatButton) repeatButton.addEventListener('click', () => this.voiceDirector.replayLast());
+  }
+
+  offerMarcAdvice({ force = false, interrupt = false } = {}) {
+    if (!this.playerPhysics || !this.voiceDirector) return false;
+    const telemetry = this.playerPhysics.getTelemetry();
+    const advice = getMarcAdvice(telemetry, this.getPlayerInputs());
+    if (!force && (advice.key === 'general' || advice.key === this.lastCoachAdviceKey || this.coachCooldown > 0)) {
+      return false;
+    }
+    this.lastCoachAdviceKey = advice.key;
+    this.coachCooldown = 18;
+    return this.voiceDirector.say('marc', advice.text, { interrupt });
+  }
+
+  getPlayerRacePosition() {
+    const sorted = [...this.allRiders].sort((a, b) => {
+      const distanceA = (a.physics.lap * a.physics.circuit.totalLength) + a.physics.trackDistance;
+      const distanceB = (b.physics.lap * b.physics.circuit.totalLength) + b.physics.trackDistance;
+      return distanceB - distanceA;
+    });
+    return Math.max(1, sorted.findIndex(rider => rider.isPlayer) + 1);
+  }
+
   getGarageAvailability() {
     if (!this.circuit || !this.playerPhysics) return { near: false, stopped: false, available: false };
     const projection = this.circuit.projectPoint(this.playerPhysics.pos);
@@ -359,6 +419,12 @@ export class MotoGPGame {
   }
 
   startRace(config = {}) {
+    this.voiceDirector.cancel();
+    this.lastCommentedLap = 1;
+    this.lastCoachAdviceKey = null;
+    this.coachCooldown = 0;
+    this.crashShakeTimer = 0;
+    this.crashShakeElapsed = 0;
     this.gameMode = config.mode || this.gameMode;
     this.selectedTrackId = config.trackId || this.selectedTrackId;
     this.selectedTeamId = config.teamId || this.selectedTeamId;
@@ -448,6 +514,7 @@ export class MotoGPGame {
     this.setupMobileControls();
     this.setupCameraControls();
     this.setupGarageControls();
+    this.setupVoiceControls();
 
     // 6. Start 5-Red-Lights Countdown
     this.state = 'COUNTDOWN';
@@ -461,6 +528,11 @@ export class MotoGPGame {
         : `GRILLE : P${this.selectedGridPosition} — DÉPART IMMINENT`;
       this.hud.showAlert(sessionAlert, 2600);
     }
+
+    const radioIntro = this.gameMode === 'warmup'
+      ? `Tour de chauffe en solo sur ${trackDef.name}. Repère les freinages et prépare ta course.`
+      : `Bienvenue au ${trackDef.name}. ${playerTeam.rider} s’élance en P${this.selectedGridPosition}. Bonne course !`;
+    this.voiceDirector.say('commentator', radioIntro, { interrupt: true });
 
     this.clock.start();
   }
@@ -603,6 +675,9 @@ export class MotoGPGame {
       if (this.hud) {
         this.hud.showAlert(this.gameMode === 'warmup' ? 'TOUR DE CHAUFFE !' : 'DÉPART ! LIGHTS OUT & AWAY WE GO !', 2000);
       }
+      this.voiceDirector.say('commentator', this.gameMode === 'warmup'
+        ? 'Feu vert pour ton tour de chauffe !'
+        : 'Les feux s’éteignent, c’est parti pour le Grand Prix !');
     }
   }
 
@@ -618,17 +693,28 @@ export class MotoGPGame {
     }
     else if (this.state === 'RACING' || this.state === 'FINISHED') {
       const inputs = this.state === 'FINISHED' ? { throttle: 0.3, brake: 0, steer: 0 } : this.getPlayerInputs();
-      if (this.state === 'RACING') this.updateDynamicWeather(dt);
+      if (this.state === 'RACING' && this.updateDynamicWeather(dt)) {
+        this.voiceDirector.say('commentator', 'Averse soudaine sur le circuit ! Attention à l’adhérence et aux pneus slicks.');
+      }
 
       // 1. Update Player Physics
       const opponentPhys = this.aiRiders.map(ai => ai.physics);
       const previousCrashCount = this.playerPhysics.crashCount;
       this.playerPhysics.update(dt, inputs, opponentPhys);
-      if (this.playerPhysics.crashCount > previousCrashCount && this.hud) {
-        this.hud.showAlert('CHUTE ! Perte d’adhérence. Remise en piste dans quelques secondes.', 3400);
+      if (this.playerPhysics.crashCount > previousCrashCount) {
+        this.playerModel.startCrash(Math.sign(this.playerPhysics.leanAngle) || 1);
+        this.crashShakeTimer = 0.58;
+        this.crashShakeElapsed = 0;
+        this.audio.playCrashImpact();
+        if (this.hud) {
+          this.hud.showAlert('CHUTE ! Perte d’adhérence. Remise en piste dans quelques secondes.', 3400);
+          this.hud.triggerCrashEffect();
+        }
+        this.voiceDirector.say('commentator', 'Chute ! Le pilote est au sol; il va devoir se relever et repartir.', { interrupt: true });
+        this.offerMarcAdvice({ force: true });
       }
 
-      // 2. Update Player 3D Model
+      // 2. Update Player 3D Model and the animated fall / recovery pose.
       this.playerModel.root.position.copy(this.playerPhysics.pos);
       this.playerModel.root.rotation.x = -this.playerPhysics.pitchAngle;
       this.playerModel.root.rotation.y = this.playerPhysics.yaw;
@@ -640,10 +726,25 @@ export class MotoGPGame {
         inputs.brake,
         this.playerPhysics.sparking
       );
+      this.playerModel.updateCrashAnimation(dt, this.playerPhysics);
 
       // 3. Update AI Riders
       for (const ai of this.aiRiders) {
         ai.update(dt, this.allRiders);
+      }
+
+      if (this.playerPhysics.lap > this.lastCommentedLap) {
+        this.lastCommentedLap = this.playerPhysics.lap;
+        if (this.playerPhysics.lap < this.totalLaps) {
+          const position = this.getPlayerRacePosition();
+          const standing = position === 1 ? 'tu prends la tête' : `tu es en P${position}`;
+          this.voiceDirector.say('commentator', `Tour ${this.playerPhysics.lap} sur ${this.totalLaps}, ${standing}.`);
+        }
+      }
+
+      if (this.state === 'RACING') {
+        this.coachCooldown = Math.max(0, this.coachCooldown - dt);
+        this.offerMarcAdvice();
       }
 
       // 4. Update Audio Engine
@@ -670,6 +771,11 @@ export class MotoGPGame {
       if (this.playerPhysics.lap > this.totalLaps && this.state !== 'FINISHED') {
         this.state = 'FINISHED';
         this.audio.playCheckeredFlag();
+        const finishPosition = this.getPlayerRacePosition();
+        const finishLine = finishPosition === 1
+          ? 'Drapeau à damier, victoire ! Quelle course magnifique !'
+          : `Drapeau à damier ! Tu termines en P${finishPosition}. Bravo pour l’effort !`;
+        this.voiceDirector.say('commentator', finishLine);
         if (this.hud) {
           this.hud.showAlert('🏁 DRAPEAU À DAMIER ! VICTOIRE !', 5000);
         }
@@ -682,6 +788,9 @@ export class MotoGPGame {
       if (this.gameMode !== 'warmup' && this.playerPhysics.lap === this.totalLaps && !this.finalLapAlertShown) {
         this.finalLapAlertShown = true;
         if (this.hud) this.hud.showAlert('DERNIER TOUR ! PUSH TO THE LIMIT !', 2500);
+        const position = this.getPlayerRacePosition();
+        const standing = position === 1 ? 'tu mènes la course' : `tu es en P${position}`;
+        this.voiceDirector.say('commentator', `Dernier tour ! ${standing}. Donne tout jusqu’au drapeau !`);
       }
 
       // 7. Update HUD
@@ -696,6 +805,13 @@ export class MotoGPGame {
     this.cameraManager.update(dt, this.playerPhysics);
     if (this.playerModel && this.playerModel.headGroup) {
       this.playerModel.headGroup.visible = this.cameraManager.currentMode !== 'helmet';
+    }
+    if (this.crashShakeTimer > 0) {
+      this.crashShakeTimer = Math.max(0, this.crashShakeTimer - dt);
+      this.crashShakeElapsed += dt;
+      const intensity = 0.16 * (this.crashShakeTimer / 0.58);
+      this.camera.position.x += Math.sin(this.crashShakeElapsed * 83) * intensity;
+      this.camera.position.y += Math.cos(this.crashShakeElapsed * 61) * intensity * 0.58;
     }
 
     // Render 3D Scene
@@ -714,6 +830,7 @@ export class MotoGPGame {
 
   togglePause() {
     if (this.state === 'RACING') {
+      this.voiceDirector.cancel();
       this.state = 'PAUSED';
       document.getElementById('pause-modal').style.display = 'flex';
     } else if (this.state === 'PAUSED') {

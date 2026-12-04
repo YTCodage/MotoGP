@@ -248,16 +248,20 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
     metalness: 0.2
   });
 
-  const fairingMat = new THREE.MeshStandardMaterial({
+  const fairingMat = new THREE.MeshPhysicalMaterial({
     color: primaryColor,
-    roughness: 0.25,
-    metalness: 0.35
+    roughness: 0.23,
+    metalness: 0.32,
+    clearcoat: 0.88,
+    clearcoatRoughness: 0.16
   });
 
-  const accentMat = new THREE.MeshStandardMaterial({
+  const accentMat = new THREE.MeshPhysicalMaterial({
     color: accentColor,
     roughness: 0.25,
-    metalness: 0.4
+    metalness: 0.36,
+    clearcoat: 0.62,
+    clearcoatRoughness: 0.22
   });
 
   const tireMat = new THREE.MeshStandardMaterial({
@@ -305,6 +309,13 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
     color: 0xcc0000,
     roughness: 0.3,
     metalness: 0.6
+  });
+  const brakeLightMat = new THREE.MeshStandardMaterial({
+    color: 0xff3547,
+    emissive: 0xff0011,
+    emissiveIntensity: 0.35,
+    roughness: 0.28,
+    metalness: 0.08
   });
 
   const glassMat = new THREE.MeshPhysicalMaterial({
@@ -441,6 +452,11 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
   tailWing.position.set(0, 0.5, -0.72);
   tailWing.rotation.x = -0.18;
   bikeBody.add(tailWing);
+
+  const brakeLight = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.035, 0.025), brakeLightMat);
+  brakeLight.name = 'rear-brake-light';
+  brakeLight.position.set(0, 0.43, -0.83);
+  bikeBody.add(brakeLight);
 
   // Number Plate Front & Rear
   const numberTex = createNumberTexture(team.number, team.numberColor, team.color);
@@ -920,6 +936,45 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
   sparkPoints.visible = false;
   root.add(sparkPoints);
 
+  // Separate, deterministic particle buffers make a fall readable without external textures.
+  const crashSparkCount = 38;
+  const crashSparkGeometry = new THREE.BufferGeometry();
+  crashSparkGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(crashSparkCount * 3), 3));
+  const crashSparkMaterial = new THREE.PointsMaterial({
+    color: 0xffc34d,
+    size: 0.12,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const crashSparks = new THREE.Points(crashSparkGeometry, crashSparkMaterial);
+  crashSparks.name = 'crash-sparks';
+  crashSparks.visible = false;
+  root.add(crashSparks);
+
+  const crashDustCount = 22;
+  const crashDustGeometry = new THREE.BufferGeometry();
+  crashDustGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(crashDustCount * 3), 3));
+  const crashDustMaterial = new THREE.PointsMaterial({
+    color: 0x85888a,
+    size: 0.26,
+    transparent: true,
+    opacity: 0.28,
+    depthWrite: false
+  });
+  const crashDust = new THREE.Points(crashDustGeometry, crashDustMaterial);
+  crashDust.name = 'crash-dust';
+  crashDust.visible = false;
+  root.add(crashDust);
+
+  const crashSeeds = Array.from({ length: Math.max(crashSparkCount, crashDustCount) }, () => ({
+    angle: Math.random() * Math.PI * 2,
+    speed: 0.65 + Math.random() * 1.75,
+    delay: Math.random() * 0.16,
+    height: 0.03 + Math.random() * 0.28
+  }));
+
   return {
     root,
     bikeBody,
@@ -935,12 +990,139 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
     upperLegs,
     lowerLegs,
     sparkPoints,
+    crashSparks,
+    crashDust,
+    brakeLightMat,
     team,
     isPlayer,
     currentLean: 0,
     currentPitch: 0,
     currentTuckAngle: 0.68,
     wheelRot: 0,
+    crashAnimation: { active: false, recovering: false, elapsed: 0, recoveryElapsed: 0, side: 1 },
+
+    startCrash(side = 1) {
+      this.crashAnimation = {
+        active: true,
+        recovering: false,
+        elapsed: 0,
+        recoveryElapsed: 0,
+        side: Math.sign(side) || 1
+      };
+      this.crashSparks.visible = true;
+      this.crashDust.visible = true;
+    },
+
+    updateCrashParticles(elapsed, side) {
+      const sparkPositions = this.crashSparks.geometry.attributes.position.array;
+      const dustPositions = this.crashDust.geometry.attributes.position.array;
+      for (let i = 0; i < crashSparkCount; i++) {
+        const seed = crashSeeds[i];
+        const age = elapsed - seed.delay;
+        if (age < 0 || age > 0.86) {
+          sparkPositions[i * 3] = 0;
+          sparkPositions[i * 3 + 1] = 0;
+          sparkPositions[i * 3 + 2] = 0;
+          continue;
+        }
+        const distance = seed.speed * age;
+        sparkPositions[i * 3] = side * (0.34 + Math.cos(seed.angle) * distance);
+        sparkPositions[i * 3 + 1] = 0.035 + seed.height * 0.28 + Math.sin(seed.angle) * distance * 0.34 - age * 0.12;
+        sparkPositions[i * 3 + 2] = -0.18 + Math.sin(seed.angle) * distance;
+      }
+      for (let i = 0; i < crashDustCount; i++) {
+        const seed = crashSeeds[i];
+        const age = elapsed - seed.delay * 1.5;
+        if (age < 0 || age > 1.2) {
+          dustPositions[i * 3] = 0;
+          dustPositions[i * 3 + 1] = 0;
+          dustPositions[i * 3 + 2] = 0;
+          continue;
+        }
+        const spread = seed.speed * age * 0.42;
+        dustPositions[i * 3] = side * (0.28 + Math.cos(seed.angle) * spread);
+        dustPositions[i * 3 + 1] = 0.04 + seed.height + age * 0.16;
+        dustPositions[i * 3 + 2] = -0.22 + Math.sin(seed.angle) * spread;
+      }
+      this.crashSparks.geometry.attributes.position.needsUpdate = true;
+      this.crashDust.geometry.attributes.position.needsUpdate = true;
+      this.crashSparks.material.opacity = THREE.MathUtils.clamp(1 - elapsed / 0.86, 0, 0.95);
+      this.crashDust.material.opacity = THREE.MathUtils.clamp((1 - elapsed / 1.2) * 0.32, 0, 0.32);
+      this.crashSparks.visible = elapsed < 0.86;
+      this.crashDust.visible = elapsed < 1.2;
+    },
+
+    updateCrashAnimation(dt, physics) {
+      const animation = this.crashAnimation;
+      if (!animation.active || !physics) return false;
+      const step = THREE.MathUtils.clamp(Number(dt) || 0.016, 0, 0.1);
+      const side = animation.side;
+      const yaw = physics.yaw;
+      const lateralX = Math.cos(yaw) * side;
+      const lateralZ = -Math.sin(yaw) * side;
+      const forwardX = Math.sin(yaw);
+      const forwardZ = Math.cos(yaw);
+
+      if (physics.crashed) {
+        animation.recovering = false;
+        animation.recoveryElapsed = 0;
+        animation.elapsed += step;
+        const fall = THREE.MathUtils.smoothstep(animation.elapsed, 0, 0.38);
+        const slide = THREE.MathUtils.smoothstep(animation.elapsed, 0.04, 0.78);
+        const wobble = Math.sin(animation.elapsed * 24) * Math.exp(-animation.elapsed * 2.8);
+        const slideDistance = 2.15 * slide;
+        const forwardSlide = -0.62 * slide;
+        this.root.position.set(
+          physics.pos.x + lateralX * slideDistance + forwardX * forwardSlide,
+          physics.pos.y + 0.035 + Math.abs(wobble) * 0.035,
+          physics.pos.z + lateralZ * slideDistance + forwardZ * forwardSlide
+        );
+        this.bikeBody.rotation.z = -side * (1.43 + 0.11 * fall + wobble * 0.025);
+        this.bikeBody.rotation.x = this.currentPitch + side * 0.11 * Math.exp(-animation.elapsed * 5);
+        this.riderGroup.position.set(side * (0.12 + 0.16 * fall), 0.42 - 0.17 * fall, -0.08 - 0.11 * fall);
+        this.riderGroup.rotation.z = side * (0.12 + 0.24 * fall);
+        this.torsoGroup.rotation.x = this.currentTuckAngle + 0.22 * fall;
+        this.headGroup.rotation.z = -side * 0.08 * fall;
+        this.updateCrashParticles(animation.elapsed, side);
+        return true;
+      }
+
+      if (!animation.recovering) {
+        animation.recovering = true;
+        animation.recoveryElapsed = 0;
+      }
+      animation.recoveryElapsed += step;
+      const blend = 1 - THREE.MathUtils.smoothstep(animation.recoveryElapsed, 0, 0.48);
+      if (blend <= 0) {
+        animation.active = false;
+        this.root.position.copy(physics.pos);
+        this.bikeBody.rotation.set(this.currentPitch, 0, 0);
+        this.riderGroup.position.set(0, 0.42, -0.08);
+        this.riderGroup.rotation.set(0, 0, 0);
+        this.torsoGroup.rotation.set(this.currentTuckAngle, 0, 0);
+        this.headGroup.rotation.z = 0;
+        this.crashSparks.visible = false;
+        this.crashDust.visible = false;
+        return false;
+      }
+
+      const slideDistance = 2.15 * blend;
+      const forwardSlide = -0.62 * blend;
+      this.root.position.set(
+        physics.pos.x + lateralX * slideDistance + forwardX * forwardSlide,
+        physics.pos.y + 0.035 * blend,
+        physics.pos.z + lateralZ * slideDistance + forwardZ * forwardSlide
+      );
+      this.bikeBody.rotation.z = -side * 1.54 * blend;
+      this.bikeBody.rotation.x = this.currentPitch;
+      this.riderGroup.position.set(side * 0.28 * blend, 0.42 - 0.17 * blend, -0.08 - 0.11 * blend);
+      this.riderGroup.rotation.z = side * 0.36 * blend;
+      this.torsoGroup.rotation.x = this.currentTuckAngle + 0.22 * blend;
+      this.headGroup.rotation.z = -side * 0.08 * blend;
+      this.crashSparks.visible = false;
+      this.crashDust.visible = false;
+      return true;
+    },
 
     update(leanAngleRad, steerAngleRad, speedKmh, throttle, brake, isSparking = false) {
       // 1. Roll / Lean angle for bike and rider
@@ -960,11 +1142,14 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
       const pitchTarget = (brake * 0.08) - (throttle * 0.04);
       this.currentPitch += (pitchTarget - this.currentPitch) * 0.15;
       this.bikeBody.rotation.x = this.currentPitch;
+      this.brakeLightMat.emissiveIntensity = brake > 0.18 ? 2.4 : 0.35;
 
-      // 5. The rider hangs off with the inside knee out, while hands stay attached to the bars.
+      // 5. The rider hangs farther inside the turn, counter-steadying the helmet and torso.
       const leanNorm = Math.max(-1, Math.min(1, leanAngleRad / 1.15));
-      this.riderGroup.position.x = leanNorm * 0.12;
-      this.riderGroup.rotation.z = leanNorm * 0.12;
+      this.riderGroup.position.x = leanNorm * 0.16;
+      this.riderGroup.rotation.z = leanNorm * 0.16;
+      this.torsoGroup.rotation.z = -leanNorm * 0.045;
+      this.headGroup.rotation.z = -leanNorm * 0.075;
 
       // 6. Ease between a compact aero tuck and the more upright braking posture.
       const tuckTarget = speedKmh > 120 && throttle > 0.4
