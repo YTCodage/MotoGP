@@ -8,7 +8,8 @@ Jeu de simulation et de course MotoGP en 3D jouable directement dans votre navig
 
 - **Prototypes 1000cc officiels** : Modèles 3D détaillés avec ailerons aéro (*winglets*), disques de frein en carbone, échappement titane bleui et pilote articulé.
 - **Pilotage réaliste & sensations fortes** :
-  - Angle d'inclinaison maximal jusqu'à **64°** (avec étincelles qui fusent du slider de genou sur le bitume).
+  - Inclinaison jusqu'à **70°**, avec risque de chute qui augmente à l'angle extrême et quand l'adhérence baisse.
+  - Étincelles qui fusent du slider de genou sur le bitume.
   - Vitesse de pointe dépassant les **355 km/h** sur les longues lignes droites.
   - Aspiration aérodynamique (*slipstream / drafting*) pour doubler au freinage.
   - Système de récupération d'énergie **KERS / Boost Nitro**.
@@ -20,7 +21,11 @@ Jeu de simulation et de course MotoGP en 3D jouable directement dans votre navig
 - **Moteur Audio procédural** : Rugissement de moteur 4-temps V4 haute fidélité, détonations au passage des rapports (*quickshifter*), sifflement du vent et crissement de pneus.
 - **Rendu de course cinéma** : Éclairage ACES, textures calibrées en sRGB et ombres douces dynamiques sur la moto.
 - **Caméras pilotables** : Première et troisième personne, travelling latéral et réglage du recul par molette, glisser-déposer, touches ou commandes HUD.
-- **HUD & Télémétrie Broadcast** : Compteur digital, compte-tours avec shift-lights, angle d'inclinaison, tour de classement en temps réel et minimap 2D vectorielle.
+- **Météo changeante & stratégie** : Une averse peut tomber sans prévenir; les slicks perdent de l'adhérence sur piste mouillée et le risque de chute augmente.
+- **Pit lane / garage** : Huit boxes visuels près du départ/arrivée; à moins de 45 km/h, change d'écurie/moto ou passe des slicks aux pneus pluie avec `B`.
+- **Week-end de Grand Prix** : Réglages d'avant-course, session solo de tour de chauffe, choix de P1 à P8 sur la grille et écran de célébration après la course.
+- **Demande d'essai** : Écris une lettre à une écurie (ex. Ducati); elle est gardée localement dans le navigateur, aucun e-mail n'est envoyé.
+- **HUD & Télémétrie Broadcast** : Compteur digital, compte-tours avec shift-lights, angle d'inclinaison, risque de chute, pneus/météo, tour de classement en temps réel et minimap 2D vectorielle.
 - **Multi-plateforme** : Compatible Clavier PC, Manettes de jeu (Xbox / PlayStation) et Écrans tactiles mobiles.
 
 ## 🚀 Démarrage rapide
@@ -63,6 +68,7 @@ npm test
 | **Pencher G/D** | Q / A / ← ; D / → | Stick gauche | Boutons ◀ / ▶ |
 | **Frein arrière** | Espace | B / Rond | — |
 | **Boost KERS** | Shift (Maj) | A / Croix | Bouton BOOST |
+| **Box / garage** | B près départ/arrivée, sous 45 km/h | — | — |
 | **Caméra** | C : changer de vue ; V : 1re/3e personne | — | Bouton 1P/3P dans le HUD |
 | **Reculer / décaler la caméra** | Page ↑/↓ ; J / L | — | Molette, glisser l’image ou boutons du HUD |
 | **Replacer moto** | R | — | — |

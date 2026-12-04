@@ -1,7 +1,25 @@
-// Moteur Physique MotoGP - Dynamique 1000cc, inclinaison jusqu'à 64°, boîte de vitesses et trajectoire
+// Moteur Physique MotoGP - Dynamique 1000cc, inclinaison jusqu'à 70°, boîte de vitesses et trajectoire
 import * as THREE from 'three';
 import { PHYSICS_CONFIG } from './constants.js';
 import { getTireTypeForWeather } from './models.js';
+
+export function calculateFallRisk(leanAngleDeg, gripMultiplier = 1, brake = 0, speedKmh = 0) {
+  const absoluteLean = Math.abs(leanAngleDeg);
+  const leanRange = Math.max(1, PHYSICS_CONFIG.maxLeanAngleDeg - PHYSICS_CONFIG.leanRiskStartDeg);
+  const leanLoad = THREE.MathUtils.clamp(
+    (absoluteLean - PHYSICS_CONFIG.leanRiskStartDeg) / leanRange,
+    0,
+    1
+  );
+  if (speedKmh < 35 || leanLoad <= 0) return 0;
+  const lowGripPenalty = Math.max(0, 1 - gripMultiplier) * PHYSICS_CONFIG.lowGripFallRiskMultiplier;
+  const brakingPenalty = THREE.MathUtils.clamp(brake, 0, 1) * 0.16;
+  return THREE.MathUtils.clamp(
+    leanLoad ** 2 * (PHYSICS_CONFIG.baseFallRiskPerSecond + lowGripPenalty + brakingPenalty),
+    0,
+    0.95
+  );
+}
 
 export class BikePhysics {
   constructor(team, circuit, isPlayer = false, tireType = 'auto') {
@@ -39,6 +57,12 @@ export class BikePhysics {
     this.tireSlide = 0;
     this.isDrafting = false;
     this.sparking = false;
+    this.fallRisk = 0;
+    this.fallRiskMeter = 0;
+    this.crashed = false;
+    this.crashTimer = 0;
+    this.crashCount = 0;
+    this.fallCooldown = 0;
     this.offTrackTimer = 0;
     this.isFinished = false;
 
@@ -59,6 +83,23 @@ export class BikePhysics {
     return 1.0;
   }
 
+  triggerCrash() {
+    if (this.crashed) return;
+    this.crashed = true;
+    this.crashCount++;
+    this.crashTimer = PHYSICS_CONFIG.fallRecoverySeconds;
+    this.speedKmh = 0;
+    this.nitro = Math.max(0, this.nitro - 0.25);
+    this.leanAngle = Math.sign(this.leanAngle || 1) * Math.min(
+      Math.PI / 2,
+      (PHYSICS_CONFIG.maxLeanAngleDeg + 12) * Math.PI / 180
+    );
+    this.fallRisk = 1;
+    this.fallRiskMeter = 0;
+    this.sparking = false;
+    this.tireSlide = 1;
+  }
+
   resetToTrack(uDistance, lateralOffset = 0) {
     const u = (uDistance % this.circuit.totalLength) / this.circuit.totalLength;
     const pt = this.circuit.curve.getPointAt(u);
@@ -67,6 +108,7 @@ export class BikePhysics {
 
     this.pos.copy(pt).addScaledVector(right, lateralOffset);
     this.pos.y = pt.y + PHYSICS_CONFIG.bikeRideHeight;
+    this.trackDistance = u * this.circuit.totalLength;
 
     // Heading and pitch follow the 3D track tangent.
     this.yaw = Math.atan2(-tangent.z, tangent.x) + Math.PI / 2;
@@ -74,6 +116,10 @@ export class BikePhysics {
     this.speedKmh = 0;
     this.leanAngle = 0;
     this.steerAngle = 0;
+    this.crashed = false;
+    this.crashTimer = 0;
+    this.fallRisk = 0;
+    this.fallRiskMeter = 0;
     this.gear = 1;
     this.rpm = PHYSICS_CONFIG.idleRpm;
     this.nitro = 1.0;
@@ -81,6 +127,22 @@ export class BikePhysics {
 
   update(dt, inputs, opponents = []) {
     if (dt <= 0 || dt > 0.1) dt = 0.016; // Clamp dt
+    if (this.crashed) {
+      this.crashTimer -= dt;
+      this.speedKmh = 0;
+      this.sparking = false;
+      this.tireSlide = 1;
+      if (this.crashTimer <= 0) {
+        const recoveryDistance = this.trackDistance;
+        this.crashed = false;
+        this.resetToTrack(recoveryDistance, 0);
+        this.fallRisk = 0;
+        this.fallRiskMeter = 0;
+        this.fallCooldown = PHYSICS_CONFIG.fallCooldownSeconds;
+      }
+      return;
+    }
+    this.fallCooldown = Math.max(0, this.fallCooldown - dt);
 
     const throttle = Math.max(0, Math.min(1, inputs.throttle || 0));
     const brake = Math.max(0, Math.min(1, inputs.brake || 0));
@@ -201,9 +263,8 @@ export class BikePhysics {
     this.speedKmh = newSpeedMps * 3.6;
 
     // 6. LEAN ANGLE & STEERING DYNAMICS
-    // Lean sensitivity decreases naturally at extreme speeds (gyroscopic stability)
-    const gyroStabilization = Math.max(0.55, 1.0 - (this.speedKmh / 420));
-    const targetLean = steer * (PHYSICS_CONFIG.maxLeanAngleDeg * Math.PI / 180) * this.handlingFactor * gyroStabilization;
+    // Full steering input can reach the 70° limit; the grip/risk model penalizes extreme lean.
+    const targetLean = steer * (PHYSICS_CONFIG.maxLeanAngleDeg * Math.PI / 180);
 
     // Roll rate
     const rollSpeed = (PHYSICS_CONFIG.leanSpeedDegPerSec * Math.PI / 180) * this.handlingFactor;
@@ -257,10 +318,24 @@ export class BikePhysics {
 
     // 8. BARRIER COLLISION / RUNOFF PUSHBACK
 
-    // 9. TIRE SLIDE & KNEE DRAGGING SPARKS
+    // 9. TIRE SLIDE, KNEE DRAGGING AND CUMULATIVE FALL RISK
     const absLeanDeg = Math.abs(this.leanAngle) * (180 / Math.PI);
     this.sparking = absLeanDeg > 50 && this.speedKmh > 70 && (this.surface === 'tarmac' || this.surface === 'curb');
-    this.tireSlide = (brake > 0.7 && this.speedKmh > 50) ? 0.8 : (absLeanDeg > 58 ? 0.5 : 0.0);
+    this.fallRisk = calculateFallRisk(absLeanDeg, grip, brake, this.speedKmh);
+    if (this.fallCooldown <= 0) {
+      if (this.fallRisk > 0) {
+        this.fallRiskMeter = Math.min(1, this.fallRiskMeter + this.fallRisk * dt);
+      } else {
+        this.fallRiskMeter = Math.max(0, this.fallRiskMeter - 0.22 * dt);
+      }
+      if (this.fallRiskMeter >= 1) this.triggerCrash();
+    }
+    const leanSlide = THREE.MathUtils.clamp((absLeanDeg - 55) / 15, 0, 1) * Math.max(0, 1 - grip);
+    this.tireSlide = Math.max(
+      brake > 0.7 && this.speedKmh > 50 ? 0.8 : 0,
+      leanSlide,
+      this.fallRisk
+    );
 
     // 10. LAP TIMING & CHECKPOINTS
     this.updateLapTiming(dt, groundedProjection);
@@ -316,6 +391,10 @@ export class BikePhysics {
       isNitroActive: this.isNitroActive,
       isDrafting: this.isDrafting,
       sparking: this.sparking,
+      fallRisk: this.fallRisk,
+      fallRiskMeter: this.fallRiskMeter,
+      crashed: this.crashed,
+      crashCount: this.crashCount,
       lap: this.lap,
       currentLapTime: this.currentLapTime,
       bestLapTime: this.bestLapTime,

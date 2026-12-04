@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import * as constants from '../src/motogp/constants.js';
-import { BikePhysics } from '../src/motogp/physics.js';
+import { BikePhysics, calculateFallRisk } from '../src/motogp/physics.js';
 import {
   buildRainTreadGeometry,
   buildTireGeometry,
@@ -14,7 +14,7 @@ import {
   getTireTypeForWeather
 } from '../src/motogp/models.js';
 import { CameraManager } from '../src/motogp/camera.js';
-import { MotoGPGame } from '../src/motogp/game.js';
+import { getRaceGridPlan, isWithinPitWindow, MotoGPGame } from '../src/motogp/game.js';
 import { Circuit } from '../src/motogp/track.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -42,6 +42,12 @@ assert(htmlContent.includes('id="results-modal"'), 'Modal de résultats manquant
 assert(htmlContent.includes('data-tire="slick"'), 'Le choix des pneus slicks doit être disponible');
 assert(htmlContent.includes('data-tire="rain"'), 'Le choix des pneus pluie doit être disponible');
 assert(htmlContent.includes('id="tire-selection-note"'), 'Les conséquences du choix des pneus doivent être expliquées');
+assert(htmlContent.includes('data-weather="changeable"'), 'La météo imprévisible doit être sélectionnable');
+assert(htmlContent.includes('data-mode="warmup"'), 'Le tour de chauffe doit être proposé au menu');
+assert(htmlContent.includes('id="grid-position-select"'), 'La position sur la grille doit être sélectionnable');
+assert(htmlContent.includes('id="tryout-request-form"'), 'La demande d’essai à une écurie doit être disponible');
+assert(htmlContent.includes('id="garage-modal"'), 'Le garage de course doit être présent');
+assert(htmlContent.includes('id="btn-celebrate"'), 'La célébration d’après-course doit être proposée');
 assert(htmlContent.includes('assets/motogp.bundle.js'), 'Script bundle non lié');
 console.log('✓ Page index.html validée (Accueil, Canvas, HUD, Menus, Modals)');
 
@@ -58,11 +64,29 @@ console.log('✓ Stylesheet et visuel de la page d’accueil validés');
 const gameSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'motogp', 'game.js'), 'utf8');
 assert(gameSource.includes("import { TEAMS, TRACK_DEFINITIONS, WEATHER_PRESETS, PHYSICS_CONFIG } from './constants.js';"),
   'PHYSICS_CONFIG doit être importée dans game.js pour le compte à rebours');
+const dynamicWeatherProbe = Object.create(MotoGPGame.prototype);
+dynamicWeatherProbe.dynamicWeather = true;
+dynamicWeatherProbe.weatherElapsed = 5;
+dynamicWeatherProbe.weatherRainAt = 5;
+dynamicWeatherProbe.scene = new THREE.Scene();
+dynamicWeatherProbe.hemisphereLight = null;
+dynamicWeatherProbe.sunLight = null;
+dynamicWeatherProbe.ambientLight = null;
+dynamicWeatherProbe.hud = { showAlert: message => { dynamicWeatherProbe.weatherAlert = message; } };
+dynamicWeatherProbe.circuit = {
+  weather: { rain: false, gripMultiplier: 1 },
+  setWeatherState: weather => { dynamicWeatherProbe.circuit.weather = { ...dynamicWeatherProbe.circuit.weather, ...weather }; }
+};
+assert.strictEqual(dynamicWeatherProbe.updateDynamicWeather(0.016), true, 'L’averse doit se déclencher à l’heure prévue');
+assert(dynamicWeatherProbe.circuit.weather.rain, 'La météo variable doit activer la pluie sur la piste');
+assert.match(dynamicWeatherProbe.weatherAlert, /averse/i, 'Le joueur doit être averti de la pluie surprise');
 
 const hudSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'motogp', 'hud.js'), 'utf8');
 assert(hudSource.includes("const dir = deg > 2 ? 'G' : (deg < -2 ? 'D' : '');"),
   'Le HUD doit afficher la bonne direction d’inclinaison');
 assert(hudSource.includes('id="telem-tires"'), 'Le HUD doit rappeler le type de pneus sélectionné');
+assert(hudSource.includes('id="fall-risk-fill"'), 'Le HUD doit montrer le risque de chute');
+assert(hudSource.includes('id="hud-garage-button"'), 'Le HUD doit donner accès au box');
 for (const controlId of ['camera-tools', 'camera-view-toggle', 'camera-cycle', 'camera-reset', 'camera-recede', 'camera-shift-left']) {
   assert(hudSource.includes(`id="${controlId}"`), `Contrôle caméra ${controlId} manquant`);
 }
@@ -134,7 +158,41 @@ for (const trackDef of constants.TRACK_DEFINITIONS) {
       `${trackDef.id}: la projection doit suivre la position horizontale sur les collines`);
   }
 }
-console.log('✓ Terrain et projection de piste testés sur Le Mans, Mugello et Valence');
+const selectedGridPlan = getRaceGridPlan(5, 8);
+assert.strictEqual(selectedGridPlan.playerSlot, 4, 'P5 doit placer le joueur dans la cinquième case de grille');
+assert.strictEqual(selectedGridPlan.opponentSlots.length, 7, 'Les sept adversaires doivent occuper les autres cases');
+assert(!selectedGridPlan.opponentSlots.includes(selectedGridPlan.playerSlot), 'Un adversaire ne doit pas partager la case du joueur');
+const pitLaneProbe = Object.create(Circuit.prototype);
+Object.assign(pitLaneProbe, {
+  group: new THREE.Group(),
+  samples: [{
+    point: new THREE.Vector3(),
+    tangent: new THREE.Vector3(0, 0, 1),
+    binormal: new THREE.Vector3(-1, 0, 0)
+  }],
+  roadWidth: 14,
+  curbWidth: 2.2,
+  runoffWidth: 6,
+  gravelWidth: 14,
+  getTerrainHeightAt: () => 0,
+  createSponsorBannerTexture: () => new THREE.Texture()
+});
+pitLaneProbe.buildPitGarages();
+const pitGarageRow = pitLaneProbe.group.getObjectByName('pit-garage-row');
+assert(pitGarageRow, 'Une rangée de boxes doit être construite près de la ligne');
+assert.strictEqual(pitGarageRow.children.filter(object => object.name.startsWith('pit-garage-door-')).length, 8,
+  'Le pit-lane doit exposer huit box de garage distincts');
+pitLaneProbe.weather = { rain: false, gripMultiplier: 1 };
+pitLaneProbe.roadMaterial = new THREE.MeshStandardMaterial({ roughness: 0.8, metalness: 0.05 });
+pitLaneProbe.rainPoints = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial());
+pitLaneProbe.rainPoints.visible = false;
+pitLaneProbe.setWeatherState(constants.WEATHER_PRESETS.wet);
+assert(pitLaneProbe.rainPoints.visible, 'Le changement météo doit activer visuellement la pluie');
+assert(pitLaneProbe.roadMaterial.roughness < 0.3, 'La piste doit devenir brillante sous la pluie');
+assert(isWithinPitWindow(40, 4200, 50), 'La zone box doit inclure la fin de tour avant la ligne');
+assert(isWithinPitWindow(4180, 4200, 50), 'La zone box doit se poursuivre après le passage ligne');
+assert(!isWithinPitWindow(400, 4200, 50), 'Le garage doit rester limité au départ/arrivée');
+console.log('✓ Terrain, grille personnalisée et fenêtre box testés sur les circuits');
 
 // 4. Test des conditions météo
 assert(constants.WEATHER_PRESETS.sunny, 'Météo ensoleillée présente');
@@ -142,6 +200,13 @@ assert(constants.WEATHER_PRESETS.sunset, 'Météo coucher de soleil présente');
 assert(constants.WEATHER_PRESETS.wet, 'Météo pluie présente');
 assert(constants.WEATHER_PRESETS.wet.rain === true, 'Météo pluie active les précipitations');
 assert(constants.WEATHER_PRESETS.wet.gripMultiplier < 1.0, 'Adhérence réduite sous la pluie');
+assert(constants.WEATHER_PRESETS.changeable.variable, 'Une averse surprise doit pouvoir arriver pendant la course');
+assert(constants.WEATHER_PRESETS.changeable.rainDelayMinSec > 0, 'La météo variable commence sur le sec');
+assert.strictEqual(constants.PHYSICS_CONFIG.maxLeanAngleDeg, 70, 'L’inclinaison maximale doit atteindre 70 degrés');
+assert(calculateFallRisk(70, 1, 0, 120) > calculateFallRisk(64, 1, 0, 120),
+  'Le risque de chute doit augmenter en approchant de 70 degrés');
+assert(calculateFallRisk(70, 0.45, 0, 120) > calculateFallRisk(70, 1, 0, 120),
+  'Les pneus slicks sous la pluie doivent augmenter le risque de chute');
 assert.strictEqual(getTireTypeForWeather(constants.WEATHER_PRESETS.wet), 'rain', 'Le choix automatique doit monter des pneus pluie');
 assert.strictEqual(getTireTypeForWeather(constants.WEATHER_PRESETS.wet, 'slick'), 'slick', 'Le joueur doit pouvoir garder des slicks sous la pluie');
 const rainTread = buildRainTreadGeometry(0.30, 0.065, 24);
@@ -176,18 +241,21 @@ try {
   dimensionModel.root.updateMatrixWorld(true);
   const modelBounds = new THREE.Box3().setFromObject(dimensionModel.root);
   const modelSize = modelBounds.getSize(new THREE.Vector3());
+  const riderBounds = new THREE.Box3().setFromObject(dimensionModel.riderGroup);
+  const riderSize = riderBounds.getSize(new THREE.Vector3());
+  const riderDimensions = constants.MOTOGP_RIDER_DIMENSIONS;
+  const seat = dimensionModel.root.getObjectByName('reference-seat');
+  const seatBounds = new THREE.Box3().setFromObject(seat);
+  const renderedSeatHeight = seatBounds.max.y + constants.MOTOGP_BIKE_DIMENSIONS.rootRideHeight;
   const frontAxle = dimensionModel.frontWheelGroup.getWorldPosition(new THREE.Vector3());
   const rearAxle = dimensionModel.rearWheelGroup.getWorldPosition(new THREE.Vector3());
-  const bikeBounds = new THREE.Box3();
-  dimensionModel.root.traverse(object => {
-    if (!object.isMesh) return;
-    let ancestor = object;
-    while (ancestor && ancestor !== dimensionModel.riderGroup) ancestor = ancestor.parent;
-    if (ancestor === dimensionModel.riderGroup) return;
-    object.geometry.computeBoundingBox();
-    bikeBounds.union(object.geometry.boundingBox.clone().applyMatrix4(object.matrixWorld));
-  });
+  const riderParent = dimensionModel.riderGroup.parent;
+  riderParent.remove(dimensionModel.riderGroup);
+  dimensionModel.root.updateMatrixWorld(true);
+  const bikeBounds = new THREE.Box3().setFromObject(dimensionModel.root);
   const bikeSize = bikeBounds.getSize(new THREE.Vector3());
+  riderParent.add(dimensionModel.riderGroup);
+  dimensionModel.root.updateMatrixWorld(true);
   const wheelbase = Math.hypot(frontAxle.x - rearAxle.x, frontAxle.z - rearAxle.z);
   assert(Math.abs(modelSize.z - constants.MOTOGP_BIKE_DIMENSIONS.bikeLength) < 0.0002,
     'La longueur totale du modèle doit être à l’échelle 1:1');
@@ -195,8 +263,33 @@ try {
     'La largeur avec ailerons doit correspondre aux dimensions calibrées');
   assert(Math.abs(modelSize.y - constants.MOTOGP_BIKE_DIMENSIONS.riderAndBikeHeight) < 0.0002,
     'La hauteur du pilote en position de course doit correspondre au gabarit 1:1');
+  assert(Math.abs(riderSize.y - riderDimensions.raceTuckHeight) < 0.0002,
+    'La hauteur en tuck du pilote seul doit correspondre à son enveloppe réelle');
+  assert(Math.abs(renderedSeatHeight - constants.MOTOGP_BIKE_DIMENSIONS.seatHeight) < 0.0002,
+    'La selle doit respecter sa hauteur nominale au-dessus de la piste');
+  assert(Math.abs(bikeSize.x - constants.MOTOGP_BIKE_DIMENSIONS.maximumAeroWidth) < 0.0002,
+    'La largeur de la moto avec ailerons doit rester à l’échelle 1:1');
   assert(Math.abs(bikeSize.y - constants.MOTOGP_BIKE_DIMENSIONS.bikeHeight) < 0.0002,
     'La hauteur de la moto seule doit correspondre au gabarit 1:1');
+  assert(Math.abs(bikeSize.z - constants.MOTOGP_BIKE_DIMENSIONS.bikeLength) < 0.0002,
+    'La longueur de la moto seule doit correspondre au gabarit 1:1');
+  const riderStandingHeight = riderDimensions.thighLength + riderDimensions.shinLength +
+    riderDimensions.torsoLength + riderDimensions.neckLength + riderDimensions.helmetHeight;
+  assert(Math.abs(riderStandingHeight - riderDimensions.standingHeight) < 0.0001,
+    'Les segments nominaux doivent respecter le gabarit humain de référence de 1,74 m');
+  assert(Math.abs(dimensionModel.root.userData.riderDimensionsMeters.standingHeight - riderDimensions.standingHeight) < 0.0001,
+    'La moto doit embarquer le gabarit physique nominal du pilote');
+  for (const segment of [
+    ...dimensionModel.upperArms,
+    ...dimensionModel.forearms,
+    ...dimensionModel.upperLegs,
+    ...dimensionModel.lowerLegs
+  ]) {
+    assert(Math.abs(segment.scale.y - 1) < 0.0001,
+      `Le segment ${segment.name} ne doit pas être étiré artificiellement pour atteindre sa pose`);
+  }
+  assert(dimensionModel.root.getObjectByName('sculpted-aero-fairing'),
+    'La moto doit utiliser le carénage aérodynamique sculpté');
   assert(Math.abs(wheelbase - constants.MOTOGP_BIKE_DIMENSIONS.wheelbase) < 0.00001,
     'L’empattement doit être de 1,42 m dans le modèle');
   assert(Math.abs(frontAxle.y + constants.MOTOGP_BIKE_DIMENSIONS.rootRideHeight - frontTireProfile.outerRadius) < 0.00001,
@@ -204,10 +297,35 @@ try {
   assert(Math.abs(rearAxle.y + constants.MOTOGP_BIKE_DIMENSIONS.rootRideHeight - rearTireProfile.outerRadius) < 0.00001,
     'Le pneu arrière doit toucher la piste');
   dimensionModel.update(0, 0, 100, 1, 0, false);
-  assert(Math.abs(dimensionModel.frontWheelGroup.rotation.x + 0.38) < 0.00001,
-    'La roue avant doit rester verticale pendant sa rotation');
+  const bodyOrientation = dimensionModel.bikeBody.getWorldQuaternion(new THREE.Quaternion());
+  const wheelOrientation = dimensionModel.frontWheelGroup.getWorldQuaternion(new THREE.Quaternion());
+  const wheelRelativeToFrame = bodyOrientation.invert().multiply(wheelOrientation);
+  const frontWheelUp = new THREE.Vector3(0, 1, 0).applyQuaternion(wheelRelativeToFrame);
+  assert(frontWheelUp.distanceTo(new THREE.Vector3(0, 1, 0)) < 0.00001,
+    'La roue avant doit rester verticale par rapport au cadre malgré la chasse de la fourche');
+  assert(dimensionModel.steerAssembly.position.z < frontAxle.z,
+    'La colonne de direction doit s’ancrer derrière l’axe de roue avant');
   assert(Math.abs(dimensionModel.frontWheelSpinGroup.rotation.x) > 0,
     'La roue avant doit tourner en fonction de la vitesse');
+  for (const caliperName of ['front-caliper-left', 'front-caliper-right']) {
+    const caliper = dimensionModel.root.getObjectByName(caliperName);
+    assert(caliper?.parent === dimensionModel.frontWheelGroup,
+      `L’étrier ${caliperName} doit rester fixe avec la fourche, sans tourner avec le disque`);
+  }
+  const riderLimbs = [
+    ...dimensionModel.upperArms,
+    ...dimensionModel.forearms,
+    ...dimensionModel.upperLegs,
+    ...dimensionModel.lowerLegs
+  ];
+  for (const pose of [
+    [1.1, 0.5, 180, 1, 0, false],
+    [-1.1, -0.5, 80, 0, 1, false]
+  ]) {
+    dimensionModel.update(...pose);
+    assert(riderLimbs.every(segment => Math.abs(segment.scale.y - 1) < 0.0001),
+      'Les membres du pilote doivent rester à leur longueur nominale pendant le pilotage dynamique');
+  }
 } finally {
   if (originalDocument === undefined) delete globalThis.document;
   else globalThis.document = originalDocument;
@@ -221,7 +339,7 @@ assert(physicsCfg.leanSpeedDegPerSec >= 180, 'La moto doit entrer plus vite dans
 assert(physicsCfg.steeringResponse > 1, 'La direction doit avoir une réponse plus franche');
 assert.strictEqual(physicsCfg.gearRatios.length, 6, 'Boîte de vitesses à 6 rapports requise');
 assert(physicsCfg.gearRatios[5].maxKmh >= 350, '6e rapport > 350 km/h');
-console.log(`✓ Configuration physique MotoGP (Angle 64°, Boîte 6 rapports, Freinage carbone) validée`);
+console.log(`✓ Physique MotoGP validée : inclinaison jusqu’à 70°, risque de chute progressif et boîte 6 rapports`);
 
 // 6. Test des vues et réglages caméra
 const cameraManager = new CameraManager(new THREE.PerspectiveCamera(64, 1, 0.1, 1000));
@@ -316,6 +434,17 @@ assert.strictEqual(wetRainBike.tireType, 'rain');
 assert.strictEqual(wetSlickBike.tireType, 'slick');
 assert(wetSlickBike.getTireGripMultiplier() < wetRainBike.getTireGripMultiplier(),
   'Les slicks choisis sous la pluie doivent avoir nettement moins d’adhérence que les pneus pluie');
+const fallProbe = new BikePhysics(bagnaia, wetCircuit, true, 'slick');
+fallProbe.speedKmh = 120;
+for (let i = 0; i < 80 && !fallProbe.crashed; i++) {
+  fallProbe.update(0.05, { throttle: 0, brake: 0, steer: 1, nitro: false });
+}
+assert(fallProbe.crashed, 'Un angle extrême en slicks sous la pluie doit finir par provoquer une chute');
+assert.strictEqual(fallProbe.crashCount, 1, 'La chute doit être comptée une seule fois');
+for (let i = 0; i < 60 && fallProbe.crashed; i++) {
+  fallProbe.update(0.05, { throttle: 0, brake: 0, steer: 0, nitro: false });
+}
+assert(!fallProbe.crashed && fallProbe.fallCooldown > 0, 'La moto doit se relever après la pénalité de chute');
 const dryRainBike = new BikePhysics(bagnaia, mockCircuit, true, 'rain');
 assert(dryRainBike.getTireGripMultiplier() < 1, 'Les pneus pluie doivent être moins adaptés au sec');
 
@@ -428,6 +557,6 @@ bike.update(0.1, { throttle: 1.0, brake: 0, steer: 0, nitro: true });
 assert(bike.isNitroActive, 'Le nitro/KERS doit s activer');
 assert(bike.nitro < initialNitro, 'Le stock de nitro doit diminuer');
 
-console.log(`✓ Moteur physique validé : Accélération, Freinage carbone, Inclinaison gyro, KERS boost`);
+console.log(`✓ Moteur physique validé : accélération, freinage, inclinaison, glisse/chute et KERS`);
 
 console.log('=== TOUS LES TESTS MOTOGP 3D ONT RÉUSSI AVEC SUCCÈS ! ===');

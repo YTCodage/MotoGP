@@ -9,19 +9,41 @@ import { CameraManager } from './camera.js';
 import { MotoGP_HUD } from './hud.js';
 import { AudioEngine } from './audio.js';
 
+export function getRaceGridPlan(gridPosition = 1, slotCount = 8) {
+  const totalSlots = Math.max(1, Math.min(8, Math.trunc(Number(slotCount) || 8)));
+  const requestedPosition = Math.trunc(Number(gridPosition) || 1);
+  const playerSlot = Math.max(0, Math.min(totalSlots - 1, requestedPosition - 1));
+  return {
+    playerSlot,
+    opponentSlots: Array.from({ length: totalSlots }, (_, slot) => slot).filter(slot => slot !== playerSlot)
+  };
+}
+
+export function isWithinPitWindow(trackDistance, totalLength, windowMeters = 150) {
+  if (!Number.isFinite(trackDistance) || !Number.isFinite(totalLength) || totalLength <= 0) return false;
+  const normalizedDistance = ((trackDistance % totalLength) + totalLength) % totalLength;
+  return Math.min(normalizedDistance, totalLength - normalizedDistance) <= windowMeters;
+}
+
 export class MotoGPGame {
   constructor(canvasContainer, uiContainer) {
     this.canvasContainer = canvasContainer;
     this.uiContainer = uiContainer;
 
-    this.state = 'MENU'; // 'MENU' | 'COUNTDOWN' | 'RACING' | 'PAUSED' | 'FINISHED'
-    this.gameMode = 'grandprix'; // 'grandprix' | 'timeattack' | 'championship' | 'practice'
+    this.state = 'MENU'; // 'MENU' | 'COUNTDOWN' | 'RACING' | 'PAUSED' | 'GARAGE' | 'FINISHED'
+    this.gameMode = 'grandprix'; // 'grandprix' | 'warmup' | 'timeattack' | 'championship' | 'practice'
     this.selectedTrackId = 'lemans';
     this.selectedTeamId = 'ducati';
-    this.selectedWeatherId = 'sunny';
+    this.selectedWeatherId = 'changeable';
     this.selectedTireType = 'auto';
+    this.selectedGridPosition = 1;
     this.aiDifficulty = 'pro';
     this.totalLaps = 3;
+    this.dynamicWeather = false;
+    this.weatherElapsed = 0;
+    this.weatherRainAt = Infinity;
+    this.hemisphereLight = null;
+    this.ambientLight = null;
 
     // Three.js Core
     this.scene = null;
@@ -159,6 +181,13 @@ export class MotoGPGame {
       if (e.code === 'KeyR' && this.state === 'RACING') {
         this.resetPlayerToTrack();
       }
+      if (e.code === 'KeyB' && this.state === 'RACING' && !e.repeat) {
+        this.openGarage();
+      }
+      if (e.code === 'Escape' && this.state === 'GARAGE') {
+        this.closeGarage();
+        return;
+      }
       if (e.code === 'KeyP' || e.code === 'Escape') {
         this.togglePause();
       }
@@ -212,6 +241,100 @@ export class MotoGPGame {
     bindButton('camera-approach', () => this.cameraManager.adjustDistance(-0.9), 'Caméra rapprochée');
   }
 
+  setupGarageControls() {
+    const button = document.getElementById('hud-garage-button');
+    if (button) button.addEventListener('click', () => this.openGarage());
+  }
+
+  getGarageAvailability() {
+    if (!this.circuit || !this.playerPhysics) return { near: false, stopped: false, available: false };
+    const projection = this.circuit.projectPoint(this.playerPhysics.pos);
+    const nearStartFinish = isWithinPitWindow(
+      this.playerPhysics.trackDistance,
+      this.circuit.totalLength,
+      150
+    );
+    const nearPitLane = Math.abs(projection.lateralOffset) <=
+      this.circuit.roadWidth * 0.5 + this.circuit.curbWidth + this.circuit.runoffWidth + 2;
+    const near = nearStartFinish && nearPitLane;
+    const stopped = this.playerPhysics.speedKmh <= 45;
+    return {
+      near,
+      stopped,
+      available: near && stopped && this.state === 'RACING' && !this.playerPhysics.crashed
+    };
+  }
+
+  openGarage() {
+    const availability = this.getGarageAvailability();
+    if (!availability.near) {
+      if (this.hud) this.hud.showAlert('Le box est au départ/arrivée. Reviens sur la ligne des stands.', 2600);
+      return false;
+    }
+    if (!availability.stopped) {
+      if (this.hud) this.hud.showAlert('Ralentis à moins de 45 km/h pour entrer au box.', 2400);
+      return false;
+    }
+    if (!availability.available) return false;
+
+    this.state = 'GARAGE';
+    this.playerPhysics.speedKmh = 0;
+    const teamSelect = document.getElementById('garage-team-select');
+    const tireSelect = document.getElementById('garage-tire-select');
+    if (teamSelect) teamSelect.value = this.selectedTeamId;
+    if (tireSelect) tireSelect.value = this.playerPhysics.tireType;
+    const modal = document.getElementById('garage-modal');
+    if (modal) modal.style.display = 'flex';
+    return true;
+  }
+
+  applyGarageSetup(teamId, tireType) {
+    if (this.state !== 'GARAGE' || !this.playerPhysics || !this.playerModel) return false;
+    const team = TEAMS.find(item => item.id === teamId);
+    if (!team || !['slick', 'rain'].includes(tireType)) return false;
+
+    const physics = this.playerPhysics;
+    const oldRoot = this.playerModel.root;
+    const nextModel = createMotoGPBike(team, true, tireType);
+    nextModel.root.position.copy(oldRoot.position);
+    nextModel.root.rotation.copy(oldRoot.rotation);
+    nextModel.root.traverse(object => {
+      if (object.isMesh) {
+        object.castShadow = true;
+        object.receiveShadow = true;
+      }
+    });
+    nextModel.update(physics.leanAngle, physics.steerAngle, 0, 0, 0, false);
+    this.scene.remove(oldRoot);
+    this.scene.add(nextModel.root);
+    this.playerModel = nextModel;
+
+    physics.team = team;
+    physics.topSpeedKmh = team.topSpeedKmh || 355;
+    physics.accelFactor = team.accelFactor || 1.0;
+    physics.handlingFactor = team.handlingFactor || 1.0;
+    physics.brakingFactor = team.brakingFactor || 1.0;
+    physics.tireType = tireType;
+    this.selectedTeamId = team.id;
+    this.selectedTireType = tireType;
+    this.activeTireType = tireType;
+    if (this.allRiders[0]) {
+      this.allRiders[0].team = team;
+      this.allRiders[0].model = nextModel;
+    }
+    if (this.hud) {
+      const tireName = tireType === 'rain' ? 'pneus pluie' : 'slicks';
+      this.hud.showAlert(`Box terminé : ${team.name} · ${tireName}`, 2600);
+    }
+    return true;
+  }
+
+  closeGarage() {
+    const modal = document.getElementById('garage-modal');
+    if (modal) modal.style.display = 'none';
+    if (this.state === 'GARAGE') this.state = 'RACING';
+  }
+
   setupMobileControls() {
     const btnGas = document.getElementById('mob-gas');
     const btnBrake = document.getElementById('mob-brake');
@@ -241,9 +364,18 @@ export class MotoGPGame {
     this.selectedTeamId = config.teamId || this.selectedTeamId;
     this.selectedWeatherId = config.weatherId || this.selectedWeatherId;
     if (config.tireType) this.selectedTireType = config.tireType;
+    this.selectedGridPosition = Number(config.gridPosition) || this.selectedGridPosition || 1;
     this.aiDifficulty = config.difficulty || this.aiDifficulty;
-    this.totalLaps = config.laps || 3;
+    this.totalLaps = this.gameMode === 'warmup' ? 1 : (config.laps || 3);
     this.cameraManager.resetForRace();
+    this.dynamicWeather = false;
+    this.weatherElapsed = 0;
+    this.weatherRainAt = Infinity;
+    this.finalLapAlertShown = false;
+    for (const modalId of ['garage-modal', 'pause-modal', 'results-modal']) {
+      const modal = document.getElementById(modalId);
+      if (modal) modal.style.display = 'none';
+    }
 
     // Reset scene
     while (this.scene.children.length > 0) {
@@ -251,7 +383,14 @@ export class MotoGPGame {
     }
 
     const trackDef = TRACK_DEFINITIONS.find(t => t.id === this.selectedTrackId) || TRACK_DEFINITIONS[0];
-    const weatherDef = WEATHER_PRESETS[this.selectedWeatherId] || WEATHER_PRESETS.sunny;
+    const weatherPreset = WEATHER_PRESETS[this.selectedWeatherId] || WEATHER_PRESETS.sunny;
+    this.dynamicWeather = Boolean(weatherPreset.variable);
+    this.weatherRainAt = this.dynamicWeather
+      ? weatherPreset.rainDelayMinSec + Math.random() * (weatherPreset.rainDelayMaxSec - weatherPreset.rainDelayMinSec)
+      : Infinity;
+    const weatherDef = this.dynamicWeather
+      ? { ...WEATHER_PRESETS.sunny, id: weatherPreset.id, name: weatherPreset.name, variable: true, rain: false, gripMultiplier: 1.0 }
+      : { ...weatherPreset, variable: false };
     const playerTeam = TEAMS.find(t => t.id === this.selectedTeamId) || TEAMS[0];
     const playerTireType = getTireTypeForWeather(weatherDef, this.selectedTireType);
     this.activeTireType = playerTireType;
@@ -277,22 +416,23 @@ export class MotoGPGame {
     });
     this.scene.add(this.playerModel.root);
 
-    // Place the player in the same numbered pole box painted onto the asphalt.
-    const poleSlot = this.circuit.getStartGridSlot(0);
-    this.playerPhysics.resetToTrack(poleSlot.startDistance, poleSlot.lateralOffset);
+    // Place the player in the selected, painted grid box and fill the other positions with rivals.
+    const gridPlan = getRaceGridPlan(this.selectedGridPosition, 8);
+    const playerGridSlot = this.circuit.getStartGridSlot(gridPlan.playerSlot);
+    this.playerPhysics.resetToTrack(playerGridSlot.startDistance, playerGridSlot.lateralOffset);
     this.playerModel.root.position.copy(this.playerPhysics.pos);
     this.playerModel.root.rotation.x = -this.playerPhysics.pitchAngle;
     this.playerModel.root.rotation.y = this.playerPhysics.yaw;
 
-    // 4. Setup AI Competitors
+    // 4. Setup AI Competitors; warm-up and time attack are solo sessions.
     this.aiRiders = [];
     const oppTeams = TEAMS.filter(t => t.id !== playerTeam.id);
-    const numAi = this.gameMode === 'timeattack' ? 0 : 7;
+    const numAi = this.gameMode === 'timeattack' || this.gameMode === 'warmup' ? 0 : 7;
 
     for (let i = 0; i < numAi; i++) {
       const oppTeam = oppTeams[i % oppTeams.length];
       const ai = new AIRider(oppTeam, this.circuit, this.aiDifficulty);
-      ai.setGridPosition(i + 1); // Grid slot 1, 2, 3...
+      ai.setGridPosition(gridPlan.opponentSlots[i]);
       this.scene.add(ai.model.root);
       this.aiRiders.push(ai);
     }
@@ -307,6 +447,7 @@ export class MotoGPGame {
     this.hud = new MotoGP_HUD(hudContainer, this.circuit);
     this.setupMobileControls();
     this.setupCameraControls();
+    this.setupGarageControls();
 
     // 6. Start 5-Red-Lights Countdown
     this.state = 'COUNTDOWN';
@@ -315,7 +456,10 @@ export class MotoGPGame {
     this.circuit.setStartLightsCount(0);
 
     if (this.hud) {
-      this.hud.showAlert('DÉPART IMMINENT...', 2000);
+      const sessionAlert = this.gameMode === 'warmup'
+        ? 'TOUR DE CHAUFFE — DÉPART SOLO'
+        : `GRILLE : P${this.selectedGridPosition} — DÉPART IMMINENT`;
+      this.hud.showAlert(sessionAlert, 2600);
     }
 
     this.clock.start();
@@ -327,8 +471,8 @@ export class MotoGPGame {
     this.scene.fog = new THREE.FogExp2(weather.fogColor, weather.fogDensity);
 
     // Hemisphere light (sky vs ground)
-    const hemiLight = new THREE.HemisphereLight(weather.skyGradient[0], trackDef.groundColor, 0.9);
-    this.scene.add(hemiLight);
+    this.hemisphereLight = new THREE.HemisphereLight(weather.skyGradient[0], trackDef.groundColor, 0.9);
+    this.scene.add(this.hemisphereLight);
 
     // Main directional light with a soft dynamic shadow centered on the player.
     this.sunLight = new THREE.DirectionalLight(weather.sunColor, weather.sunIntensity);
@@ -349,8 +493,45 @@ export class MotoGPGame {
     this.scene.add(this.sunLight.target);
 
     // Ambient light
-    const ambLight = new THREE.AmbientLight(weather.ambientColor, 0.75);
-    this.scene.add(ambLight);
+    this.ambientLight = new THREE.AmbientLight(weather.ambientColor, 0.75);
+    this.scene.add(this.ambientLight);
+  }
+
+  applyWeatherVisuals(weather) {
+    if (!this.scene) return;
+    this.scene.background = new THREE.Color(weather.fogColor);
+    this.scene.fog = new THREE.FogExp2(weather.fogColor, weather.fogDensity);
+    if (this.hemisphereLight) {
+      this.hemisphereLight.color.set(weather.skyGradient[0]);
+      this.hemisphereLight.intensity = weather.rain ? 0.72 : 0.9;
+    }
+    if (this.sunLight) {
+      this.sunLight.color.setHex(weather.sunColor);
+      this.sunLight.intensity = weather.sunIntensity;
+    }
+    if (this.ambientLight) {
+      this.ambientLight.color.setHex(weather.ambientColor);
+      this.ambientLight.intensity = weather.rain ? 0.62 : 0.75;
+    }
+  }
+
+  updateDynamicWeather(dt) {
+    if (!this.dynamicWeather || !this.circuit || this.circuit.weather.rain) return false;
+    this.weatherElapsed += dt;
+    if (this.weatherElapsed < this.weatherRainAt) return false;
+
+    const wetPreset = WEATHER_PRESETS.wet;
+    this.circuit.setWeatherState({
+      ...wetPreset,
+      id: 'changeable',
+      name: 'Averse surprise',
+      variable: true
+    });
+    this.applyWeatherVisuals(wetPreset);
+    if (this.hud) {
+      this.hud.showAlert('AVERSE SOUDAINE ! Les slicks glissent — rejoins le box (B) au départ/arrivée.', 6500);
+    }
+    return true;
   }
 
   updateShadowAnchor() {
@@ -420,13 +601,13 @@ export class MotoGPGame {
       this.state = 'RACING';
       this.raceStartTime = performance.now();
       if (this.hud) {
-        this.hud.showAlert('DÉPART ! LIGHTS OUT & AWAY WE GO !', 2000);
+        this.hud.showAlert(this.gameMode === 'warmup' ? 'TOUR DE CHAUFFE !' : 'DÉPART ! LIGHTS OUT & AWAY WE GO !', 2000);
       }
     }
   }
 
   update(dt) {
-    if (this.state === 'PAUSED' || !this.circuit) return;
+    if (this.state === 'PAUSED' || this.state === 'GARAGE' || !this.circuit) return;
 
     if (this.state === 'COUNTDOWN') {
       this.updateCountdown(dt);
@@ -437,10 +618,15 @@ export class MotoGPGame {
     }
     else if (this.state === 'RACING' || this.state === 'FINISHED') {
       const inputs = this.state === 'FINISHED' ? { throttle: 0.3, brake: 0, steer: 0 } : this.getPlayerInputs();
+      if (this.state === 'RACING') this.updateDynamicWeather(dt);
 
       // 1. Update Player Physics
       const opponentPhys = this.aiRiders.map(ai => ai.physics);
+      const previousCrashCount = this.playerPhysics.crashCount;
       this.playerPhysics.update(dt, inputs, opponentPhys);
+      if (this.playerPhysics.crashCount > previousCrashCount && this.hud) {
+        this.hud.showAlert('CHUTE ! Perte d’adhérence. Remise en piste dans quelques secondes.', 3400);
+      }
 
       // 2. Update Player 3D Model
       this.playerModel.root.position.copy(this.playerPhysics.pos);
@@ -462,6 +648,9 @@ export class MotoGPGame {
 
       // 4. Update Audio Engine
       const telem = this.playerPhysics.getTelemetry();
+      const garageStatus = this.getGarageAvailability();
+      telem.canOpenGarage = garageStatus.available;
+      telem.nearGarage = garageStatus.near;
       this.audio.updatePlayer(
         telem.rpm,
         telem.gear,
@@ -490,7 +679,7 @@ export class MotoGPGame {
       }
 
       // Check final lap alert
-      if (this.playerPhysics.lap === this.totalLaps && !this.finalLapAlertShown) {
+      if (this.gameMode !== 'warmup' && this.playerPhysics.lap === this.totalLaps && !this.finalLapAlertShown) {
         this.finalLapAlertShown = true;
         if (this.hud) this.hud.showAlert('DERNIER TOUR ! PUSH TO THE LIMIT !', 2500);
       }
@@ -537,12 +726,33 @@ export class MotoGPGame {
     const resultsModal = document.getElementById('results-modal');
     if (!resultsModal) return;
 
-    // Calculate final standings
+    // Calculate final standings and switch the post-race message to a warm-up debrief when appropriate.
     const sorted = [...this.allRiders].sort((a, b) => {
       const distA = (a.physics.lap * a.physics.circuit.totalLength) + a.physics.trackDistance;
       const distB = (b.physics.lap * b.physics.circuit.totalLength) + b.physics.trackDistance;
       return distB - distA;
     });
+    const playerPosition = Math.max(1, sorted.findIndex(rider => rider.isPlayer) + 1);
+    const resultsTitle = resultsModal.querySelector('.modal-title');
+    if (resultsTitle) {
+      resultsTitle.textContent = this.gameMode === 'warmup' ? 'FIN DU TOUR DE CHAUFFE' : '🏁 DRAPEAU À DAMIER';
+    }
+    const postRaceMessage = document.getElementById('results-message');
+    if (postRaceMessage) {
+      if (this.gameMode === 'warmup') {
+        postRaceMessage.textContent = 'Tour de chauffe terminé — circuit repéré, tu es prêt pour la grille !';
+      } else if (playerPosition === 1) {
+        postRaceMessage.textContent = 'Victoire ! Profite du podium et célèbre ton Grand Prix.';
+      } else if (playerPosition <= 3) {
+        postRaceMessage.textContent = `Podium en P${playerPosition} ! Beau travail, célèbre ta course.`;
+      } else {
+        postRaceMessage.textContent = `Course terminée en P${playerPosition}. Analyse tes réglages et reviens plus fort.`;
+      }
+    }
+    const resultsContent = resultsModal.querySelector('.modal-content');
+    if (resultsContent) resultsContent.classList.remove('is-celebrating');
+    const celebrateButton = document.getElementById('btn-celebrate');
+    if (celebrateButton) celebrateButton.textContent = 'CÉLÉBRER 🎉';
 
     const listEl = document.getElementById('results-list');
     if (listEl) {

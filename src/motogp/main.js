@@ -11,10 +11,11 @@ window.addEventListener('DOMContentLoaded', () => {
   let selectedMode = 'grandprix';
   let selectedTrackId = 'lemans';
   let selectedTeamId = 'ducati';
-  let selectedWeatherId = 'sunny';
+  let selectedWeatherId = 'changeable';
   let selectedTireType = 'auto';
   let selectedDifficulty = 'pro';
   let selectedLaps = 3;
+  let selectedGridPosition = 1;
 
   // Initialize menu and presentation screen
   initMenuUI();
@@ -28,7 +29,8 @@ window.addEventListener('DOMContentLoaded', () => {
       weatherId: selectedWeatherId,
       tireType: selectedTireType,
       difficulty: selectedDifficulty,
-      laps: selectedLaps
+      laps: selectedLaps,
+      gridPosition: selectedGridPosition
     };
   }
 
@@ -92,6 +94,12 @@ window.addEventListener('DOMContentLoaded', () => {
     }
 
     // 2. Populate Teams & Riders
+    for (const selectId of ['tryout-team-select', 'garage-team-select']) {
+      const teamSelect = document.getElementById(selectId);
+      if (teamSelect) {
+        teamSelect.innerHTML = TEAMS.map(team => `<option value="${team.id}">${team.name}</option>`).join('');
+      }
+    }
     const ridersContainer = document.getElementById('menu-riders-list');
     if (ridersContainer) {
       ridersContainer.innerHTML = TEAMS.map(team => `
@@ -140,18 +148,25 @@ window.addEventListener('DOMContentLoaded', () => {
     const tireButtons = Array.from(document.querySelectorAll('[data-tire]'));
     const tireNote = document.getElementById('tire-selection-note');
     const updateTireSelectionNote = () => {
-      const isWet = Boolean(WEATHER_PRESETS[selectedWeatherId]?.rain);
-      const notes = isWet
+      const weather = WEATHER_PRESETS[selectedWeatherId];
+      const isWet = Boolean(weather?.rain);
+      const notes = weather?.variable
         ? {
-            auto: 'Auto : pneus pluie rainurés, adhérence adaptée à la piste mouillée.',
-            rain: 'Pluie : pneus rainurés, meilleur choix pour évacuer l’eau.',
-            slick: 'Slicks lisses : adhérence fortement réduite sous la pluie.'
+            auto: 'Départ sur slicks : une averse peut arriver sans prévenir. Passe aux pneus pluie au box (B) près départ/arrivée.',
+            rain: 'Pneus pluie montés dès le départ; moins rapides quand la piste reste sèche.',
+            slick: 'Slicks au départ : plus rapides sur le sec, très glissants si la pluie surprend.'
           }
-        : {
-            auto: 'Auto : slicks sur piste sèche.',
-            rain: 'Pluie : pneus rainurés, moins efficaces sur piste sèche.',
-            slick: 'Slicks : gomme lisse adaptée à la piste sèche.'
-          };
+        : isWet
+          ? {
+              auto: 'Auto : pneus pluie rainurés, adhérence adaptée à la piste mouillée.',
+              rain: 'Pluie : pneus rainurés, meilleur choix pour évacuer l’eau.',
+              slick: 'Slicks lisses : adhérence fortement réduite sous la pluie.'
+            }
+          : {
+              auto: 'Auto : slicks sur piste sèche.',
+              rain: 'Pluie : pneus rainurés, moins efficaces sur piste sèche.',
+              slick: 'Slicks : gomme lisse adaptée à la piste sèche.'
+            };
       if (tireNote) tireNote.textContent = notes[selectedTireType] || notes.auto;
     };
 
@@ -204,6 +219,33 @@ window.addEventListener('DOMContentLoaded', () => {
       });
     });
 
+    const gridPositionSelect = document.getElementById('grid-position-select');
+    if (gridPositionSelect) {
+      gridPositionSelect.value = String(selectedGridPosition);
+      gridPositionSelect.addEventListener('change', () => {
+        selectedGridPosition = Number(gridPositionSelect.value) || 1;
+        const gridNote = document.getElementById('grid-position-note');
+        if (gridNote) gridNote.textContent = `Tu t'élances en P${selectedGridPosition} sur la grille.`;
+        if (selectedMode !== 'warmup') {
+          const preRaceNote = document.getElementById('pre-race-note');
+          if (preRaceNote) preRaceNote.textContent = `Avant-course : règle la moto, choisis ta position P${selectedGridPosition} et prépare tes pneus.`;
+        }
+        game.audio.playButtonClick();
+      });
+    }
+
+    const updateSessionUI = () => {
+      const launch = document.getElementById('btn-launch-race');
+      const note = document.getElementById('pre-race-note');
+      if (selectedMode === 'warmup') {
+        if (launch) launch.textContent = 'LANCER LE TOUR DE CHAUFFE';
+        if (note) note.textContent = 'Session solo d’un tour pour reconnaître le circuit et te préparer à la grille.';
+      } else {
+        if (launch) launch.textContent = 'LANCER LA COURSE ⚡';
+        if (note) note.textContent = `Avant-course : règle la moto, choisis ta position P${selectedGridPosition} et prépare tes pneus.`;
+      }
+    };
+
     // 6. Mode selection (Tabs)
     const modeTabs = document.querySelectorAll('[data-mode]');
     modeTabs.forEach(tab => {
@@ -211,9 +253,11 @@ window.addEventListener('DOMContentLoaded', () => {
         modeTabs.forEach(t => t.classList.remove('active'));
         tab.classList.add('active');
         selectedMode = tab.dataset.mode;
+        updateSessionUI();
         game.audio.playButtonClick();
       });
     });
+    updateSessionUI();
 
     // 7. Start the selected race
     const btnLaunch = document.getElementById('btn-launch-race');
@@ -263,6 +307,92 @@ window.addEventListener('DOMContentLoaded', () => {
         document.getElementById('hud-layer').style.display = 'none';
         document.getElementById('main-menu').style.display = 'flex';
         game.state = 'MENU';
+      });
+    }
+
+    const tryoutModal = document.getElementById('tryout-modal');
+    const tryoutTeam = document.getElementById('tryout-team-select');
+    const tryoutStatus = document.getElementById('tryout-status');
+    const tryoutForm = document.getElementById('tryout-request-form');
+    const openTryout = document.getElementById('btn-open-tryout');
+    if (openTryout) {
+      openTryout.addEventListener('click', () => {
+        if (tryoutTeam) tryoutTeam.value = selectedTeamId;
+        if (tryoutStatus) tryoutStatus.textContent = '';
+        if (tryoutModal) tryoutModal.style.display = 'flex';
+      });
+    }
+    document.querySelectorAll('[data-close-tryout]').forEach(button => {
+      button.addEventListener('click', () => { if (tryoutModal) tryoutModal.style.display = 'none'; });
+    });
+    if (tryoutForm) {
+      tryoutForm.addEventListener('submit', event => {
+        event.preventDefault();
+        const formData = new FormData(tryoutForm);
+        const team = TEAMS.find(item => item.id === formData.get('teamId'));
+        const letter = String(formData.get('letter') || '').trim();
+        if (!team || letter.length < 20) {
+          if (tryoutStatus) tryoutStatus.textContent = 'Écris au moins 20 caractères pour présenter ta demande.';
+          return;
+        }
+        const request = { teamId: team.id, teamName: team.name, letter, date: new Date().toISOString() };
+        let stored = false;
+        try {
+          const savedRequests = JSON.parse(localStorage.getItem('motogp-tryout-requests') || '[]');
+          const previous = Array.isArray(savedRequests) ? savedRequests : [];
+          localStorage.setItem('motogp-tryout-requests', JSON.stringify([...previous, request]));
+          stored = true;
+        } catch (error) {
+          // Keep the in-game confirmation useful even when browser storage is unavailable.
+        }
+        if (tryoutStatus) {
+          tryoutStatus.textContent = stored
+            ? `Demande enregistrée dans ta carrière pour ${team.name}. (Aucun e-mail n’est envoyé.)`
+            : `Demande validée pour ${team.name} dans cette session. (Aucun e-mail n’est envoyé.)`;
+        }
+        tryoutForm.reset();
+        if (tryoutTeam) tryoutTeam.value = selectedTeamId;
+      });
+    }
+
+    const garageTeamSelect = document.getElementById('garage-team-select');
+    const garageTireSelect = document.getElementById('garage-tire-select');
+    const garageModal = document.getElementById('garage-modal');
+    const garageCancel = document.getElementById('btn-garage-cancel');
+    const garageApply = document.getElementById('btn-garage-apply');
+    if (garageCancel) garageCancel.addEventListener('click', () => game.closeGarage());
+    if (garageApply) {
+      garageApply.addEventListener('click', () => {
+        const nextTeamId = garageTeamSelect?.value || selectedTeamId;
+        const nextTireType = garageTireSelect?.value || 'slick';
+        if (game.applyGarageSetup(nextTeamId, nextTireType)) {
+          selectedTeamId = nextTeamId;
+          selectedTireType = nextTireType;
+          ridersContainer?.querySelectorAll('.rider-card').forEach(card => {
+            card.classList.toggle('active', card.dataset.team === selectedTeamId);
+          });
+          tireButtons.forEach(button => {
+            const active = button.dataset.tire === selectedTireType;
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-pressed', String(active));
+          });
+          updateTireSelectionNote();
+          game.closeGarage();
+        }
+      });
+    }
+    if (garageModal) {
+      garageModal.addEventListener('click', event => {
+        if (event.target === garageModal) game.closeGarage();
+      });
+    }
+
+    const celebrateButton = document.getElementById('btn-celebrate');
+    if (celebrateButton) {
+      celebrateButton.addEventListener('click', () => {
+        document.querySelector('#results-modal .modal-content')?.classList.add('is-celebrating');
+        game.audio.playCheckeredFlag();
+        celebrateButton.textContent = '🎉 CÉLÉBRATION !';
       });
     }
   }

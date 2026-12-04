@@ -7,9 +7,9 @@ export const MOTOGP_BIKE_DIMENSIONS = Object.freeze({
   bikeLength: 2.10,
   wheelbase: 1.42, // Nominal axle-to-axle distance; factory setups vary slightly.
   maximumAeroWidth: 0.744816, // Measured rendered envelope including aero winglets.
-  bikeHeight: 1.268411, // Rendered bike envelope without the rider.
-  riderAndBikeHeight: 1.503, // Rendered envelope with the rider in race tuck.
-  seatHeight: 0.84,
+  bikeHeight: 1.268489, // Rendered bike envelope without the rider.
+  riderAndBikeHeight: 1.499343, // Rendered tire-contact-to-helmet envelope in the initial race tuck.
+  seatHeight: 0.84, // Nominal track-to-seat-top reference; actual factory setups vary.
   rootRideHeight: 0.06,
   rimDiameter: 17 * 0.0254,
   frontTireWidth: 0.120,
@@ -19,6 +19,23 @@ export const MOTOGP_BIKE_DIMENSIONS = Object.freeze({
   rearTireAspectRatio: 0.60,
   rearTireDiameter: 17 * 0.0254 + (2 * 0.200 * 0.60),
   bikeMassKg: 157
+});
+
+// Representative adult-rider proportions in meters; values are nominal, not racer-specific.
+// Segment lengths approximate a 1.74 m equipped stature, then articulate into the race tuck.
+export const MOTOGP_RIDER_DIMENSIONS = Object.freeze({
+  unit: 'm',
+  standingHeight: 1.74,
+  thighLength: 0.43,
+  shinLength: 0.43,
+  torsoLength: 0.54,
+  neckLength: 0.06,
+  helmetHeight: 0.28,
+  upperArmLength: 0.32,
+  forearmLength: 0.32,
+  shoulderWidth: 0.44,
+  bootLength: 0.28,
+  raceTuckHeight: 1.015197 // Rendered vertical envelope of the rider alone in the static race tuck.
 });
 
 export const TEAMS = [
@@ -414,6 +431,21 @@ export const TRACK_DEFINITIONS = [
 ];
 
 export const WEATHER_PRESETS = {
+  changeable: {
+    id: 'changeable',
+    name: 'Météo imprévisible',
+    sunColor: 0xfffaed,
+    sunIntensity: 1.8,
+    ambientColor: 0x667788,
+    fogColor: 0x9ac4f8,
+    fogDensity: 0.0006,
+    gripMultiplier: 1.0,
+    rain: false,
+    variable: true,
+    rainDelayMinSec: 18,
+    rainDelayMaxSec: 42,
+    skyGradient: ['#3b88e0', '#88c3f8', '#c6e3ff']
+  },
   sunny: {
     id: 'sunny',
     name: 'Ensoleillé',
@@ -467,10 +499,15 @@ export const PHYSICS_CONFIG = {
   ],
   maxBrakingDecel: 18.5, // m/s^2 (~1.9G under carbon brakes)
   rearBrakeDecel: 6.0,
-  maxLeanAngleDeg: 64.0, // Modern MotoGP maximum lean
+  maxLeanAngleDeg: 70.0, // Maximum lean is reachable; sustained extremes accumulate crash risk.
   leanSpeedDegPerSec: 180.0, // Quicker roll-in for responsive left/right input
   steeringResponse: 1.18, // Mild extra yaw authority without changing the lean limit
   lowSpeedTurnRate: 1.05, // rad/s while maneuvering at low speed
+  leanRiskStartDeg: 58,
+  baseFallRiskPerSecond: 0.06,
+  lowGripFallRiskMultiplier: 1.2,
+  fallRecoverySeconds: 2.2,
+  fallCooldownSeconds: 3.5,
   bikeRideHeight: MOTOGP_BIKE_DIMENSIONS.rootRideHeight, // 1:1 tire contact patch height
   offTrackGrip: 0.35, // When running into gravel traps
   curbGrip: 0.90,

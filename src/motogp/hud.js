@@ -67,14 +67,21 @@ export class MotoGP_HUD {
             <strong id="telem-lean">0°</strong>
           </div>
           <div class="telem-item tire-telemetry">
-            <span>PNEUS</span>
+            <span>PNEUS · MÉTÉO</span>
             <strong id="telem-tires">SLICK</strong>
+            <small id="weather-condition">SEC</small>
           </div>
           <div class="telem-item">
             <span>KERS / BOOST</span>
             <div class="nitro-gauge"><div id="nitro-fill"></div></div>
           </div>
         </div>
+        <div id="fall-risk-panel" aria-live="polite">
+          <span>RISQUE DE CHUTE</span>
+          <div class="fall-risk-meter"><div id="fall-risk-fill"></div></div>
+          <strong id="fall-risk-label">FAIBLE</strong>
+        </div>
+        <button id="hud-garage-button" type="button" disabled>BOX / GARAGE · B</button>
       </div>
 
       <!-- BOTTOM LEFT: MINIMAP & CAMERA -->
@@ -200,6 +207,38 @@ export class MotoGP_HUD {
           ? 'Pneus pluie rainurés.'
           : 'Pneus slicks lisses.';
       tireStatus.classList.toggle('tire-warning', slicksInRain);
+    }
+    const weatherEl = document.getElementById('weather-condition');
+    if (weatherEl) {
+      weatherEl.textContent = telemetry.weatherRain ? 'PLUIE' : 'SEC';
+      weatherEl.classList.toggle('weather-rain', telemetry.weatherRain);
+    }
+
+    const riskLevel = Math.max(telemetry.fallRisk || 0, telemetry.fallRiskMeter || 0);
+    const riskFill = document.getElementById('fall-risk-fill');
+    const riskLabel = document.getElementById('fall-risk-label');
+    if (riskFill) riskFill.style.width = `${Math.round(riskLevel * 100)}%`;
+    if (riskLabel) {
+      riskLabel.textContent = telemetry.crashed
+        ? 'CHUTE'
+        : riskLevel >= 0.7
+          ? 'DANGER'
+          : riskLevel >= 0.35
+            ? 'ÉLEVÉ'
+            : riskLevel > 0.05
+              ? 'MODÉRÉ'
+              : 'FAIBLE';
+      riskLabel.dataset.risk = riskLevel >= 0.7 || telemetry.crashed ? 'high' : riskLevel >= 0.35 ? 'medium' : 'low';
+    }
+    const garageButton = document.getElementById('hud-garage-button');
+    if (garageButton) {
+      garageButton.disabled = !telemetry.canOpenGarage;
+      garageButton.classList.toggle('available', Boolean(telemetry.canOpenGarage));
+      garageButton.textContent = telemetry.canOpenGarage
+        ? 'BOX DISPONIBLE · B'
+        : telemetry.nearGarage
+          ? 'RALENTIS POUR LE BOX'
+          : 'BOX / GARAGE · B';
     }
 
     const nitroFill = document.getElementById('nitro-fill');

@@ -1540,6 +1540,234 @@ html, body {
   font-weight: 900;
 }
 
+/* GRAND PRIX WEEKEND: PRE-RACE, CAREER REQUEST AND PIT GARAGE */
+.section-title-with-action {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.inline-action {
+  border: 1px solid rgba(225, 6, 0, 0.55);
+  border-radius: 5px;
+  padding: 7px 10px;
+  color: #fff;
+  background: rgba(225, 6, 0, 0.14);
+  font: 800 10px/1.2 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  letter-spacing: 0.6px;
+  cursor: pointer;
+}
+
+.inline-action:hover { background: var(--mgp-red); }
+
+.pre-race-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin-top: 16px;
+  padding: 14px 18px;
+  border: 1px solid rgba(0, 210, 190, 0.25);
+  border-left: 4px solid var(--mgp-accent);
+  border-radius: 7px;
+  background: linear-gradient(100deg, rgba(0, 210, 190, 0.08), rgba(18, 20, 24, 0.72));
+}
+
+.pre-race-kicker {
+  margin-bottom: 4px;
+  color: var(--mgp-accent);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 1.2px;
+}
+
+#pre-race-note {
+  color: #c4c9cf;
+  font: 12px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+.grid-position-control {
+  display: grid;
+  grid-template-columns: auto minmax(170px, 230px);
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 285px;
+}
+
+.grid-position-control label,
+.grid-position-control small {
+  color: #9fa6ad;
+  font: 10px/1.3 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+.grid-position-control small { grid-column: 2; color: #00d2be; }
+
+.grid-position-control select,
+.tryout-form select,
+.tryout-form textarea,
+.garage-form select {
+  width: 100%;
+  border: 1px solid var(--mgp-border);
+  border-radius: 5px;
+  padding: 9px 11px;
+  color: #f3f5f7;
+  background: #202328;
+  font: 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  user-select: text;
+}
+
+.grid-position-control select { padding: 7px 10px; }
+
+.tryout-form,
+.garage-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 18px;
+  text-align: left;
+}
+
+.tryout-form label,
+.garage-form label {
+  color: #bbc1c8;
+  font: 700 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+.tryout-form textarea {
+  min-height: 145px;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.tryout-form textarea::placeholder { color: #7c858f; }
+
+.modal-intro {
+  color: #b7bec6;
+  font: 13px/1.55 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+.tryout-content { position: relative; max-height: 92vh; overflow-y: auto; }
+.modal-close {
+  position: absolute;
+  top: 10px;
+  right: 14px;
+  border: 0;
+  color: #aeb4bb;
+  background: none;
+  font: 32px/1 Arial, sans-serif;
+  cursor: pointer;
+}
+
+.form-status {
+  min-height: 20px;
+  margin: 12px 0 4px;
+  color: var(--mgp-accent);
+  font: 12px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+.garage-content { border-color: rgba(0, 210, 190, 0.5); }
+.garage-form { grid-template-columns: 1fr 1fr; }
+.garage-form label { grid-column: 1 / -1; margin-top: 4px; }
+.garage-actions { margin-top: 18px; }
+
+.post-race-ceremony {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: -4px 0 14px;
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 214, 0, 0.3);
+  border-radius: 7px;
+  background: linear-gradient(100deg, rgba(255, 214, 0, 0.13), rgba(255, 255, 255, 0.03));
+  text-align: left;
+}
+
+.post-race-ceremony span { font-size: 27px; }
+.post-race-ceremony p { color: #fff; font: 700 13px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+.results-actions { flex-wrap: wrap; }
+.results-actions .btn-modal { flex: 1 1 145px; }
+.modal-content.is-celebrating { position: relative; overflow: hidden; animation: podiumGlow 700ms ease-in-out 3; }
+.modal-content.is-celebrating > * { position: relative; z-index: 1; }
+.modal-content.is-celebrating::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: radial-gradient(circle, #ffe600 0 2px, transparent 3px), radial-gradient(circle, #e10600 0 2px, transparent 3px), radial-gradient(circle, #00d2be 0 2px, transparent 3px);
+  background-position: 12% 15%, 72% 10%, 88% 62%;
+  background-size: 90px 110px, 120px 130px, 140px 100px;
+  animation: confettiFall 1.4s linear infinite;
+}
+
+@keyframes podiumGlow {
+  50% { border-color: #ffe600; box-shadow: 0 0 42px rgba(255, 230, 0, 0.3); }
+}
+
+@keyframes confettiFall {
+  to { background-position: 20% 110%, 66% 120%, 82% 115%; }
+}
+
+/* LIVE FALL-RISK METER AND PIT ACCESS */
+.dash-telemetry { flex-wrap: wrap; row-gap: 8px; }
+#fall-risk-panel {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 7px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  color: #aeb4bb;
+  font: 9px/1 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  letter-spacing: 0.4px;
+}
+
+.fall-risk-meter {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+#fall-risk-fill {
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #2ecc71, #f1c40f 55%, #e10600);
+  transition: width 120ms linear;
+}
+
+#fall-risk-label { min-width: 39px; color: #72e6a0; text-align: right; }
+#fall-risk-label[data-risk="medium"] { color: #ffd45c; }
+#fall-risk-label[data-risk="high"] { color: #ff5b50; animation: riskPulse 0.6s infinite alternate; }
+#weather-condition { color: #9bc8ff; font: 9px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+#weather-condition.weather-rain { color: #6cc9ff; }
+
+#hud-garage-button {
+  width: 100%;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 5px;
+  color: #9aa1a9;
+  background: rgba(255, 255, 255, 0.05);
+  font: 900 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  letter-spacing: 0.7px;
+  pointer-events: auto;
+  cursor: not-allowed;
+}
+
+#hud-garage-button.available {
+  color: #fff;
+  border-color: var(--mgp-accent);
+  background: rgba(0, 210, 190, 0.2);
+  box-shadow: 0 0 14px rgba(0, 210, 190, 0.22);
+  cursor: pointer;
+  animation: garagePulse 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes riskPulse { to { box-shadow: 0 0 14px rgba(225, 6, 0, 0.58); } }
+@keyframes garagePulse { to { box-shadow: 0 0 18px rgba(0, 210, 190, 0.7); } }
+
 /* RESPONSIVE */
 @media (max-width: 900px) {
   .menu-grid {
@@ -1575,4 +1803,19 @@ html, body {
   .camera-tools-tip {
     display: none;
   }
+}
+
+@media (max-width: 700px) {
+  .menu-header { align-items: flex-start; flex-direction: column; }
+  .menu-nav { width: 100%; overflow-x: auto; padding-bottom: 4px; }
+  .nav-tab { flex: 0 0 auto; padding: 9px 13px; font-size: 11px; }
+  .pre-race-strip { align-items: stretch; flex-direction: column; gap: 12px; }
+  .grid-position-control { grid-template-columns: 1fr; min-width: 0; }
+  .grid-position-control small { grid-column: 1; }
+  .menu-bottom-bar { align-items: stretch; }
+  .settings-group { align-items: flex-start; flex-direction: column; }
+  .setting-item { align-items: flex-start; flex-wrap: wrap; }
+  .tryout-content, .garage-content { padding: 24px 18px; }
+  .results-actions { flex-direction: column !important; }
+  .results-actions .btn-modal { flex-basis: auto; }
 }

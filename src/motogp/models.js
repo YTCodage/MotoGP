@@ -1,6 +1,140 @@
 // Création procédurale de prototypes MotoGP, pilotes, liveries et pneus adaptés à la météo.
 import * as THREE from 'three';
-import { MOTOGP_BIKE_DIMENSIONS } from './constants.js';
+import { MOTOGP_BIKE_DIMENSIONS, MOTOGP_RIDER_DIMENSIONS } from './constants.js';
+
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
+
+function createFairingGeometry(noseTipZ) {
+  const stations = [
+    { z: -0.76, width: 0.07, centerY: 0.31, height: 0.10 },
+    { z: -0.62, width: 0.15, centerY: 0.21, height: 0.19 },
+    { z: -0.40, width: 0.23, centerY: 0.12, height: 0.27 },
+    { z: -0.13, width: 0.29, centerY: 0.10, height: 0.29 },
+    { z: 0.16, width: 0.30, centerY: 0.14, height: 0.29 },
+    { z: 0.40, width: 0.25, centerY: 0.25, height: 0.27 },
+    { z: 0.60, width: 0.18, centerY: 0.36, height: 0.23 },
+    { z: noseTipZ - 0.13, width: 0.085, centerY: 0.46, height: 0.15 },
+    { z: noseTipZ, width: 0.009, centerY: 0.50, height: 0.03 }
+  ];
+  const radialSegments = 20;
+  const positions = [];
+  const indices = [];
+
+  for (const station of stations) {
+    for (let radial = 0; radial < radialSegments; radial++) {
+      const angle = (radial / radialSegments) * Math.PI * 2;
+      positions.push(
+        Math.cos(angle) * station.width,
+        station.centerY + Math.sin(angle) * station.height,
+        station.z
+      );
+    }
+  }
+
+  for (let ring = 0; ring < stations.length - 1; ring++) {
+    for (let radial = 0; radial < radialSegments; radial++) {
+      const next = (radial + 1) % radialSegments;
+      const a = ring * radialSegments + radial;
+      const b = ring * radialSegments + next;
+      const c = (ring + 1) * radialSegments + radial;
+      const d = (ring + 1) * radialSegments + next;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  for (const [ring, station, reverse] of [
+    [0, stations[0], true],
+    [stations.length - 1, stations[stations.length - 1], false]
+  ]) {
+    const centerIndex = positions.length / 3;
+    positions.push(0, station.centerY, station.z);
+    for (let radial = 0; radial < radialSegments; radial++) {
+      const next = (radial + 1) % radialSegments;
+      const a = ring * radialSegments + radial;
+      const b = ring * radialSegments + next;
+      if (reverse) indices.push(centerIndex, b, a);
+      else indices.push(centerIndex, a, b);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function createLimbSegment(length, radius, material, name, parent) {
+  const geometry = new THREE.CapsuleGeometry(radius, Math.max(0.001, length - radius * 2), 5, 10);
+  const segment = new THREE.Mesh(geometry, material);
+  segment.name = name;
+  segment.userData.nominalLength = length;
+  segment.castShadow = true;
+  parent.add(segment);
+  return segment;
+}
+
+function poseLimbSegment(segment, start, end) {
+  const direction = new THREE.Vector3().subVectors(end, start);
+  const length = direction.length();
+  if (length < 0.0001) return;
+  segment.position.copy(start).add(end).multiplyScalar(0.5);
+  segment.quaternion.setFromUnitVectors(UP_AXIS, direction.multiplyScalar(1 / length));
+  segment.scale.set(1, length / segment.userData.nominalLength, 1);
+}
+
+function findElbowPoint(shoulder, wrist, upperLength, forearmLength, side) {
+  const axis = new THREE.Vector3().subVectors(wrist, shoulder);
+  const distance = axis.length();
+  if (distance < 0.0001) return shoulder.clone();
+  axis.multiplyScalar(1 / distance);
+
+  const along = THREE.MathUtils.clamp(
+    (upperLength * upperLength - forearmLength * forearmLength + distance * distance) / (2 * distance),
+    0,
+    distance
+  );
+  const bendHeight = Math.sqrt(Math.max(0, upperLength * upperLength - along * along));
+  const preferredBend = new THREE.Vector3(0, -axis.z, axis.y);
+  if (preferredBend.lengthSq() < 0.0001) preferredBend.set(side, 0, 0);
+  preferredBend.normalize();
+  return shoulder.clone().addScaledVector(axis, along).addScaledVector(preferredBend, bendHeight);
+}
+
+function createSpokeSet(radius, width, material, spokeCount = 10) {
+  const spokes = new THREE.InstancedMesh(
+    new THREE.CylinderGeometry(0.006, 0.006, 1, 6),
+    material,
+    spokeCount * 2
+  );
+  const dummy = new THREE.Object3D();
+  let index = 0;
+  for (const side of [-1, 1]) {
+    for (let spoke = 0; spoke < spokeCount; spoke++) {
+      const hubAngle = (spoke / spokeCount) * Math.PI * 2;
+      const rimAngle = hubAngle + (side > 0 ? 0.30 : -0.30);
+      const start = new THREE.Vector3(
+        side * width * 0.42,
+        Math.cos(hubAngle) * 0.046,
+        Math.sin(hubAngle) * 0.046
+      );
+      const end = new THREE.Vector3(
+        side * width * 0.43,
+        Math.cos(rimAngle) * radius * 0.92,
+        Math.sin(rimAngle) * radius * 0.92
+      );
+      const direction = new THREE.Vector3().subVectors(end, start);
+      dummy.position.copy(start).add(end).multiplyScalar(0.5);
+      dummy.quaternion.setFromUnitVectors(UP_AXIS, direction.clone().normalize());
+      dummy.scale.set(1, direction.length(), 1);
+      dummy.updateMatrix();
+      spokes.setMatrixAt(index++, dummy.matrix);
+    }
+  }
+  spokes.instanceMatrix.needsUpdate = true;
+  spokes.castShadow = false;
+  return spokes;
+}
 
 export function buildTireProfile(sectionWidth, aspectRatio, rimDiameter = MOTOGP_BIKE_DIMENSIONS.rimDiameter) {
   const rimRadius = rimDiameter * 0.5;
@@ -70,6 +204,7 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
   root.userData.teamId = team.id;
   root.userData.rider = team.rider;
   root.userData.tireType = selectedTire;
+  root.userData.riderDimensionsMeters = { ...MOTOGP_RIDER_DIMENSIONS };
   root.userData.dimensionsMeters = {
     length: MOTOGP_BIKE_DIMENSIONS.bikeLength,
     wheelbase: MOTOGP_BIKE_DIMENSIONS.wheelbase,
@@ -94,7 +229,7 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
   const swingarmYOffset = 0.08;
   const rearWheelZ = -0.65;
   const rearSwingarmZ = -0.15;
-  const forkRake = 0.38;
+  const forkRake = -0.38; // Top of the fork sits aft of the front axle, as on a real race bike.
   const frontWheelYOffset = (frontTireProfile.outerRadius - MOTOGP_BIKE_DIMENSIONS.rootRideHeight -
     bikeBodyYOffset - steerAssemblyYOffset) / Math.cos(forkRake);
   const rearWheelYOffset = rearTireProfile.outerRadius - MOTOGP_BIKE_DIMENSIONS.rootRideHeight -
@@ -141,6 +276,11 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
     color: 0x101010,
     roughness: 0.3,
     metalness: 0.8
+  });
+  const spokeMat = new THREE.MeshStandardMaterial({
+    color: 0x8c9196,
+    roughness: 0.28,
+    metalness: 0.82
   });
 
   const goldForkMat = new THREE.MeshStandardMaterial({
@@ -207,18 +347,13 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
   radMesh.rotation.x = -0.2;
   bikeBody.add(radMesh);
 
-  // 3. MAIN FAIRING & AERO WINGLETS
-  // The nose tip reaches the declared 2.10 m overall envelope from the rear tire contact axis.
-  const noseCenterZ = 0.48;
+  // 3. Long, sculpted aero fairing: a lofted monocoque replaces the toy-like cone nose.
   const noseTipZ = rearWheelCenterZ - rearTireProfile.outerRadius + MOTOGP_BIKE_DIMENSIONS.bikeLength;
-  const noseLength = (noseTipZ - noseCenterZ) * 2 / 1.1;
-  const noseGeo = new THREE.ConeGeometry(0.24, noseLength, 8);
-  noseGeo.rotateX(Math.PI / 2);
-  noseGeo.rotateZ(Math.PI / 5);
-  const noseMesh = new THREE.Mesh(noseGeo, fairingMat);
-  noseMesh.position.set(0, 0.42, noseCenterZ);
-  noseMesh.scale.set(0.85, 0.75, 1.1);
-  bikeBody.add(noseMesh);
+  const fairingShell = new THREE.Mesh(createFairingGeometry(noseTipZ), fairingMat);
+  fairingShell.name = 'sculpted-aero-fairing';
+  fairingShell.castShadow = true;
+  fairingShell.receiveShadow = true;
+  bikeBody.add(fairingShell);
 
   // Aerodynamic Winglets (Front Ground-Effect Wings)
   const wingGeo = new THREE.BoxGeometry(0.32, 0.02, 0.16);
@@ -251,36 +386,44 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
   screenMesh.rotation.set(0.65, 0, Math.PI);
   bikeBody.add(screenMesh);
 
-  // Side belly pan / Lower fairing
-  const bellyGeo = new THREE.BoxGeometry(0.3, 0.18, 0.85);
+  // Rounded lower belly pan and team-colored tank sit inside the sculpted side fairing.
+  const bellyGeo = new THREE.SphereGeometry(1, 18, 12);
+  bellyGeo.scale(0.19, 0.12, 0.40);
   const bellyMesh = new THREE.Mesh(bellyGeo, accentMat);
-  bellyMesh.position.set(0, 0.02, 0.05);
+  bellyMesh.position.set(0, 0.015, 0.04);
   bikeBody.add(bellyMesh);
-
-  // Sculpted side fairings give each team livery a broad, readable surface.
-  const sideFairingGeo = new THREE.SphereGeometry(1, 14, 10);
-  sideFairingGeo.scale(0.055, 0.19, 0.43);
+  const sideBellyGeo = new THREE.SphereGeometry(1, 16, 12);
+  sideBellyGeo.scale(0.045, 0.14, 0.34);
   for (const side of [-1, 1]) {
-    const sideFairing = new THREE.Mesh(sideFairingGeo, fairingMat);
-    sideFairing.position.set(side * 0.16, 0.2, 0.12);
-    sideFairing.rotation.x = -0.08;
-    sideFairing.castShadow = true;
-    bikeBody.add(sideFairing);
+    const sideBelly = new THREE.Mesh(sideBellyGeo, accentMat);
+    sideBelly.position.set(side * 0.275, 0.04, -0.035);
+    sideBelly.castShadow = true;
+    bikeBody.add(sideBelly);
   }
 
   // 4. FUEL TANK & SEAT
-  const tankGeo = new THREE.BoxGeometry(0.3, 0.22, 0.45);
+  const tankGeo = new THREE.SphereGeometry(1, 18, 12);
+  tankGeo.scale(0.15, 0.13, 0.29);
   const tankMesh = new THREE.Mesh(tankGeo, fairingMat);
   tankMesh.position.set(0, 0.42, 0.08);
   tankMesh.rotation.x = -0.12;
   bikeBody.add(tankMesh);
 
-  // Seat
-  const seatGeo = new THREE.BoxGeometry(0.24, 0.08, 0.35);
+  // The rendered saddle top matches the nominal track-to-seat height in the dimensions table.
+  const seatThickness = 0.08;
+  const seatLength = 0.35;
+  const seatTilt = 0.08;
+  const seatGeo = new THREE.BoxGeometry(0.24, seatThickness, seatLength);
   const seatMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 });
   const seatMesh = new THREE.Mesh(seatGeo, seatMat);
-  seatMesh.position.set(0, 0.36, -0.25);
-  seatMesh.rotation.x = 0.08;
+  seatMesh.name = 'reference-seat';
+  const seatHalfHeight = seatThickness * 0.5 * Math.cos(seatTilt) + seatLength * 0.5 * Math.sin(seatTilt);
+  seatMesh.position.set(
+    0,
+    MOTOGP_BIKE_DIMENSIONS.seatHeight - MOTOGP_BIKE_DIMENSIONS.rootRideHeight - bikeBodyYOffset - seatHalfHeight,
+    -0.25
+  );
+  seatMesh.rotation.x = seatTilt;
   bikeBody.add(seatMesh);
 
   // Tail Cowl & Rear Aero Fin
@@ -305,16 +448,27 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
   const sponsorTex = createSponsorDecalTexture(team);
   const sponsorMat = new THREE.MeshBasicMaterial({ map: sponsorTex, side: THREE.DoubleSide, toneMapped: false });
   for (const side of [-1, 1]) {
-    const sponsorDecal = new THREE.Mesh(new THREE.PlaneGeometry(0.39, 0.12), sponsorMat);
-    sponsorDecal.position.set(side * 0.218, 0.2, 0.14);
+    const sponsorDecal = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.11), sponsorMat);
+    sponsorDecal.position.set(side * 0.303, 0.2, 0.10);
     sponsorDecal.rotation.y = side * Math.PI / 2;
     bikeBody.add(sponsorDecal);
 
     const sideNumber = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.105), numberMat);
-    sideNumber.position.set(side * 0.196, 0.28, 0.42);
+    sideNumber.position.set(side * 0.296, 0.28, 0.42);
     sideNumber.rotation.y = side * Math.PI / 2;
     bikeBody.add(sideNumber);
   }
+
+  const radiatorSlotGeo = new THREE.BoxGeometry(0.075, 0.012, 0.004);
+  for (const side of [-1, 1]) {
+    for (let slot = 0; slot < 4; slot++) {
+      const radiatorSlot = new THREE.Mesh(radiatorSlotGeo, carbonMat);
+      radiatorSlot.position.set(side * 0.296, -0.015 + slot * 0.032, -0.19);
+      radiatorSlot.rotation.y = side * Math.PI / 2;
+      bikeBody.add(radiatorSlot);
+    }
+  }
+
   const numberGeo = new THREE.PlaneGeometry(0.18, 0.14);
   const frontNum = new THREE.Mesh(numberGeo, numberMat);
   frontNum.position.set(0, 0.50, 0.67);
@@ -326,7 +480,7 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
   const exhaustGeo = new THREE.CylinderGeometry(0.045, 0.05, 0.45, 12);
   exhaustGeo.rotateX(Math.PI / 2);
   const exhaustMesh = new THREE.Mesh(exhaustGeo, exhaustMat);
-  exhaustMesh.position.set(0.19, 0.16, -0.42);
+  exhaustMesh.position.set(0.285, 0.10, -0.42);
   exhaustMesh.rotation.set(0.22, -0.12, 0.05);
   bikeBody.add(exhaustMesh);
 
@@ -395,6 +549,12 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
   rimGeo.rotateZ(Math.PI / 2);
   const rimMesh = new THREE.Mesh(rimGeo, rimMat);
   frontWheelSpinGroup.add(rimMesh);
+  frontWheelSpinGroup.add(createSpokeSet(rimRadius, 0.10, spokeMat, 10));
+  const frontHub = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.045, 0.045, 0.12, 16).rotateZ(Math.PI / 2),
+    rimMat
+  );
+  frontWheelSpinGroup.add(frontHub);
 
   // Dual Brembo front brake discs
   const discGeo = new THREE.CylinderGeometry(0.17, 0.17, 0.01, 16);
@@ -410,12 +570,14 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
   // Brembo brake calipers
   const caliperGeo = new THREE.BoxGeometry(0.035, 0.09, 0.07);
   const leftCaliper = new THREE.Mesh(caliperGeo, brakeCaliperMat);
+  leftCaliper.name = 'front-caliper-left';
   leftCaliper.position.set(0.085, 0.07, -0.12);
-  frontWheelSpinGroup.add(leftCaliper);
+  frontWheelGroup.add(leftCaliper);
 
   const rightCaliper = new THREE.Mesh(caliperGeo, brakeCaliperMat);
+  rightCaliper.name = 'front-caliper-right';
   rightCaliper.position.set(-0.085, 0.07, -0.12);
-  frontWheelSpinGroup.add(rightCaliper);
+  frontWheelGroup.add(rightCaliper);
 
   // 8. REAR SWINGARM & REAR WHEEL
   const swingarmGroup = new THREE.Group();
@@ -458,6 +620,10 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
   rearRimGeo.rotateZ(Math.PI / 2);
   const rearRim = new THREE.Mesh(rearRimGeo, rimMat);
   rearWheelGroup.add(rearRim);
+  rearWheelGroup.add(createSpokeSet(rimRadius, 0.16, spokeMat, 12));
+  const rearHubGeo = new THREE.CylinderGeometry(0.05, 0.05, 0.18, 16);
+  rearHubGeo.rotateZ(Math.PI / 2);
+  rearWheelGroup.add(new THREE.Mesh(rearHubGeo, rimMat));
 
   // Rear Sprocket
   const sprocketGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.015, 16);
@@ -466,17 +632,20 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
   sprocketMesh.position.x = 0.09;
   rearWheelGroup.add(sprocketMesh);
 
-  // 9. RIDER (Articulated pilot)
+  // 9. Rider rig: a 1:1-sized adult tucked over the tank with arms reaching the real grips.
   const riderGroup = new THREE.Group();
-  riderGroup.position.set(0, 0.42, -0.22);
+  riderGroup.name = `rider_${team.number}`;
+  riderGroup.position.set(0, 0.42, -0.08);
+  riderGroup.userData.dimensionsMeters = { ...MOTOGP_RIDER_DIMENSIONS };
+  riderGroup.userData.pose = 'race-tuck';
   bikeBody.add(riderGroup);
 
   const suitMat = new THREE.MeshPhysicalMaterial({
     color: suitColor,
     roughness: 0.52,
     metalness: 0.04,
-    clearcoat: 0.3,
-    clearcoatRoughness: 0.42
+    clearcoat: 0.36,
+    clearcoatRoughness: 0.38
   });
   const suitAccentMat = new THREE.MeshStandardMaterial({
     color: accentColor,
@@ -496,192 +665,244 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
     clearcoat: 0.95,
     clearcoatRoughness: 0.1
   });
-
   const visorMat = new THREE.MeshPhysicalMaterial({
-    color: 0x111820,
+    color: 0x101820,
     roughness: 0.12,
-    metalness: 0.22,
+    metalness: 0.2,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.92,
     clearcoat: 1,
-    clearcoatRoughness: 0.06
+    clearcoatRoughness: 0.06,
+    side: THREE.DoubleSide
   });
 
-  // Pelvis / Hips
-  const hipsGeo = new THREE.BoxGeometry(0.24, 0.14, 0.22);
-  const hipsMesh = new THREE.Mesh(hipsGeo, suitMat);
-  hipsMesh.position.set(0, 0.02, 0);
-  riderGroup.add(hipsMesh);
+  // Pelvis rests on the saddle; articulated legs fold around the tank and rearsets.
+  const pelvisGeo = new THREE.SphereGeometry(1, 16, 12);
+  pelvisGeo.scale(0.18, 0.12, 0.22);
+  const pelvisMesh = new THREE.Mesh(pelvisGeo, suitMat);
+  pelvisMesh.position.set(0, -0.015, -0.025);
+  pelvisMesh.castShadow = true;
+  riderGroup.add(pelvisMesh);
 
-  // Spine / Upper Torso with Aerodynamic Race Hump
   const torsoGroup = new THREE.Group();
-  torsoGroup.position.set(0, 0.1, 0);
+  torsoGroup.name = 'rider-torso-pivot';
+  torsoGroup.position.set(0, 0.015, 0.015);
+  torsoGroup.rotation.x = 0.68;
   riderGroup.add(torsoGroup);
 
-  const chestGeo = new THREE.BoxGeometry(0.28, 0.32, 0.24);
-  const chestMesh = new THREE.Mesh(chestGeo, suitMat);
-  chestMesh.position.set(0, 0.15, 0.06);
-  chestMesh.rotation.x = 0.55; // Natural racing lean
-  torsoGroup.add(chestMesh);
+  const torsoGeo = new THREE.CapsuleGeometry(0.155, MOTOGP_RIDER_DIMENSIONS.torsoLength - 0.31, 6, 14);
+  const torsoMesh = new THREE.Mesh(torsoGeo, suitMat);
+  torsoMesh.name = 'rider-torso-0.54m';
+  torsoMesh.position.set(0, MOTOGP_RIDER_DIMENSIONS.torsoLength * 0.5, 0.005);
+  torsoMesh.castShadow = true;
+  torsoGroup.add(torsoMesh);
 
-  const shoulderGeo = new THREE.SphereGeometry(0.105, 14, 10);
-  shoulderGeo.scale(1.05, 0.78, 1.22);
+  // Chest protector, speed hump, and shaped shoulder armor follow the torso's tuck angle.
+  const chestProtector = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), armorMat);
+  chestProtector.scale.set(0.145, 0.15, 0.045);
+  chestProtector.position.set(0, 0.30, 0.139);
+  chestProtector.castShadow = true;
+  torsoGroup.add(chestProtector);
+
+  const chestNumber = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.14, 0.12),
+    new THREE.MeshBasicMaterial({ map: numberTex, transparent: true, side: THREE.DoubleSide })
+  );
+  chestNumber.position.set(0, 0.30, 0.184);
+  torsoGroup.add(chestNumber);
+
+  const humpGeo = new THREE.CapsuleGeometry(0.085, 0.22, 5, 10);
+  const humpMesh = new THREE.Mesh(humpGeo, carbonMat);
+  humpMesh.position.set(0, 0.30, -0.12);
+  humpMesh.rotation.x = -0.18;
+  torsoGroup.add(humpMesh);
+
+  const shoulderGeo = new THREE.SphereGeometry(1, 14, 10);
+  shoulderGeo.scale(0.105, 0.11, 0.14);
   for (const side of [-1, 1]) {
     const shoulder = new THREE.Mesh(shoulderGeo, armorMat);
-    shoulder.position.set(side * 0.19, 0.27, 0.015);
-    shoulder.rotation.z = -side * 0.18;
+    shoulder.position.set(side * MOTOGP_RIDER_DIMENSIONS.shoulderWidth * 0.5, 0.455, 0.015);
     shoulder.castShadow = true;
     torsoGroup.add(shoulder);
 
-    const shoulderStripe = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.024, 0.09), suitAccentMat);
-    shoulderStripe.position.set(side * 0.2, 0.32, 0.06);
-    shoulderStripe.rotation.z = -side * 0.18;
+    const shoulderStripe = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), suitAccentMat);
+    shoulderStripe.scale.set(0.045, 0.08, 0.12);
+    shoulderStripe.position.set(side * 0.205, 0.47, 0.08);
     torsoGroup.add(shoulderStripe);
   }
 
-  const chestProtector = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.12, 0.035), armorMat);
-  chestProtector.position.set(0, 0.1, 0.18);
-  chestProtector.rotation.x = 0.18;
-  torsoGroup.add(chestProtector);
+  // Neck and full-size 28 cm helmet, with a curved visor rather than a block-shaped faceplate.
+  const neckMesh = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.03, Math.max(0.001, MOTOGP_RIDER_DIMENSIONS.neckLength - 0.06), 4, 10),
+    suitMat
+  );
+  neckMesh.position.set(0, MOTOGP_RIDER_DIMENSIONS.torsoLength + 0.015, 0.005);
+  torsoGroup.add(neckMesh);
 
-  const chestNumberMat = new THREE.MeshBasicMaterial({ map: numberTex, transparent: true, side: THREE.DoubleSide });
-  const chestNumber = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.1), chestNumberMat);
-  chestNumber.position.set(0, 0.25, 0.205);
-  chestNumber.rotation.x = -0.22;
-  torsoGroup.add(chestNumber);
-
-  // Aerodynamic speed hump on upper back
-  const humpGeo = new THREE.ConeGeometry(0.12, 0.30, 6);
-  humpGeo.rotateX(Math.PI / 2);
-  const humpMesh = new THREE.Mesh(humpGeo, carbonMat);
-  humpMesh.position.set(0, 0.24, -0.06);
-  humpMesh.rotation.x = -0.3;
-  torsoGroup.add(humpMesh);
-
-  // Head and Helmet
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, 0.38, 0.20);
+  headGroup.name = 'rider-helmet-pivot';
+  headGroup.position.set(0, MOTOGP_RIDER_DIMENSIONS.torsoLength + 0.045, 0.025);
+  headGroup.rotation.x = -0.24;
   torsoGroup.add(headGroup);
 
-  const helmetGeo = new THREE.SphereGeometry(0.14, 16, 14);
-  helmetGeo.scale(0.95, 1.1, 1.15);
+  const helmetGeo = new THREE.SphereGeometry(0.14, 24, 18);
+  helmetGeo.scale(0.78, 1.0, 0.98);
   const helmetMesh = new THREE.Mesh(helmetGeo, helmetMat);
+  helmetMesh.name = 'helmet-0.28m';
   helmetMesh.castShadow = true;
   helmetMesh.receiveShadow = true;
   headGroup.add(helmetMesh);
 
-  // Team-colored crown stripe, aerodynamic chin guard and subtle air vents.
-  const crownGeo = new THREE.BoxGeometry(0.032, 0.018, 0.22);
-  const crownStripe = new THREE.Mesh(crownGeo, suitAccentMat);
-  crownStripe.position.set(0, 0.154, -0.015);
-  crownStripe.castShadow = true;
-  headGroup.add(crownStripe);
-
-  const chinGeo = new THREE.SphereGeometry(0.105, 14, 10);
-  chinGeo.scale(0.92, 0.64, 0.88);
+  const chinGeo = new THREE.SphereGeometry(0.102, 16, 12);
+  chinGeo.scale(0.88, 0.64, 0.92);
   const chin = new THREE.Mesh(chinGeo, helmetMat);
-  chin.position.set(0, -0.075, 0.065);
+  chin.position.set(0, -0.065, 0.066);
   headGroup.add(chin);
 
-  const ventGeo = new THREE.BoxGeometry(0.035, 0.018, 0.025);
-  for (const side of [-1, 1]) {
-    const vent = new THREE.Mesh(ventGeo, armorMat);
-    vent.position.set(side * 0.072, 0.09, 0.083);
-    vent.rotation.y = side * 0.18;
-    headGroup.add(vent);
-  }
-
-  // Visor
-  const visorGeo = new THREE.BoxGeometry(0.18, 0.08, 0.1);
+  const visorGeo = new THREE.SphereGeometry(0.143, 24, 16, 0.82, 1.50, 0.88, 0.78);
   const visorMesh = new THREE.Mesh(visorGeo, visorMat);
-  visorMesh.position.set(0, 0.02, 0.11);
+  visorMesh.position.z = 0.001;
   headGroup.add(visorMesh);
 
-  // Left Arm
-  const armGeo = new THREE.CylinderGeometry(0.045, 0.04, 0.34, 8);
-  armGeo.rotateX(Math.PI / 2);
-  const leftArm = new THREE.Mesh(armGeo, suitMat);
-  leftArm.position.set(0.18, 0.18, 0.24);
-  leftArm.rotation.set(0.35, 0.15, -0.3);
-  torsoGroup.add(leftArm);
+  const crownStripe = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.012, 0.19), suitAccentMat);
+  crownStripe.position.set(0, 0.135, -0.018);
+  crownStripe.rotation.x = -0.12;
+  headGroup.add(crownStripe);
 
-  // Right Arm
-  const rightArm = new THREE.Mesh(armGeo, suitMat);
-  rightArm.position.set(-0.18, 0.18, 0.24);
-  rightArm.rotation.set(0.35, -0.15, 0.3);
-  torsoGroup.add(rightArm);
-
-  const elbowGeo = new THREE.SphereGeometry(0.065, 12, 8);
-  const gloveGeo = new THREE.BoxGeometry(0.12, 0.075, 0.12);
+  // Real-length upper arms and forearms, articulated every frame to the steering grips.
+  const upperArms = [];
+  const forearms = [];
+  const gloves = [];
+  const cuffs = [];
   for (const side of [-1, 1]) {
-    const elbow = new THREE.Mesh(elbowGeo, armorMat);
-    elbow.position.set(side * 0.22, 0.16, 0.31);
-    elbow.scale.set(1, 0.9, 1.1);
-    torsoGroup.add(elbow);
+    upperArms.push(createLimbSegment(
+      MOTOGP_RIDER_DIMENSIONS.upperArmLength, 0.058, suitMat, `upper-arm-${side}`, riderGroup
+    ));
+    forearms.push(createLimbSegment(
+      MOTOGP_RIDER_DIMENSIONS.forearmLength, 0.052, suitMat, `forearm-${side}`, riderGroup
+    ));
+    const glove = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.085, 0.14), armorMat);
+    glove.name = `racing-glove-${side}`;
+    glove.castShadow = true;
+    riderGroup.add(glove);
+    gloves.push(glove);
 
-    const glove = new THREE.Mesh(gloveGeo, armorMat);
-    glove.position.set(side * 0.25, 0.12, 0.43);
-    glove.rotation.y = side * 0.12;
-    torsoGroup.add(glove);
-
-    const gloveCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.052, 0.09, 10), suitAccentMat);
-    gloveCuff.position.set(side * 0.24, 0.12, 0.36);
-    gloveCuff.rotation.x = Math.PI / 2;
-    torsoGroup.add(gloveCuff);
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.058, 0.10, 10), suitAccentMat);
+    riderGroup.add(cuff);
+    cuffs.push(cuff);
   }
 
-  // Left Leg & Knee Slider
-  const legGroupL = new THREE.Group();
-  legGroupL.position.set(0.14, 0, 0.05);
-  riderGroup.add(legGroupL);
+  // Real-length thighs and shins, boots and knee sliders. The inside knee moves out on lean.
+  const upperLegs = [];
+  const lowerLegs = [];
+  const kneePads = [];
+  const boots = [];
+  const kneeSliders = [];
+  const bootGeo = new THREE.BoxGeometry(0.14, 0.16, MOTOGP_RIDER_DIMENSIONS.bootLength);
+  for (const side of [-1, 1]) {
+    upperLegs.push(createLimbSegment(
+      MOTOGP_RIDER_DIMENSIONS.thighLength, 0.083, suitMat, `thigh-${side}`, riderGroup
+    ));
+    lowerLegs.push(createLimbSegment(
+      MOTOGP_RIDER_DIMENSIONS.shinLength, 0.060, suitMat, `shin-${side}`, riderGroup
+    ));
 
-  const thighGeo = new THREE.CylinderGeometry(0.06, 0.05, 0.32, 8);
-  const leftThigh = new THREE.Mesh(thighGeo, suitMat);
-  leftThigh.position.set(0.04, -0.08, 0.08);
-  leftThigh.rotation.set(0.7, 0.25, -0.2);
-  legGroupL.add(leftThigh);
+    const kneePad = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), armorMat);
+    kneePad.scale.set(0.075, 0.065, 0.085);
+    kneePad.castShadow = true;
+    riderGroup.add(kneePad);
+    kneePads.push(kneePad);
 
-  const kneePadGeo = new THREE.SphereGeometry(0.075, 12, 8);
-  const leftKneePad = new THREE.Mesh(kneePadGeo, armorMat);
-  leftKneePad.position.set(0.11, -0.13, 0.19);
-  leftKneePad.scale.set(1.25, 0.72, 0.85);
-  legGroupL.add(leftKneePad);
+    const boot = new THREE.Mesh(bootGeo, armorMat);
+    boot.castShadow = true;
+    riderGroup.add(boot);
+    boots.push(boot);
 
-  const bootGeo = new THREE.BoxGeometry(0.13, 0.15, 0.26);
-  const leftBoot = new THREE.Mesh(bootGeo, armorMat);
-  leftBoot.position.set(0.04, -0.27, 0.2);
-  leftBoot.rotation.x = -0.08;
-  legGroupL.add(leftBoot);
+    const slider = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), suitAccentMat);
+    slider.scale.set(1.15, 0.72, 0.9);
+    riderGroup.add(slider);
+    kneeSliders.push(slider);
+  }
 
-  const puckMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0.8 });
-  const puckGeo = new THREE.BoxGeometry(0.05, 0.06, 0.03);
-  const leftPuck = new THREE.Mesh(puckGeo, puckMat);
-  leftPuck.position.set(0.14, -0.16, 0.18);
-  legGroupL.add(leftPuck);
+  const frontAirIntakeShape = new THREE.Shape();
+  frontAirIntakeShape.moveTo(-0.067, 0.016);
+  frontAirIntakeShape.lineTo(-0.045, 0.040);
+  frontAirIntakeShape.lineTo(0.045, 0.040);
+  frontAirIntakeShape.lineTo(0.067, 0.016);
+  frontAirIntakeShape.lineTo(0.038, -0.026);
+  frontAirIntakeShape.lineTo(-0.038, -0.026);
+  frontAirIntakeShape.closePath();
+  const intake = new THREE.Mesh(
+    new THREE.ShapeGeometry(frontAirIntakeShape),
+    new THREE.MeshBasicMaterial({ color: 0x080a0d, side: THREE.DoubleSide })
+  );
+  intake.name = 'front-ram-air-intake';
+  intake.position.set(0, 0.52, noseTipZ - 0.10);
+  bikeBody.add(intake);
 
-  // Right Leg & Knee Slider
-  const legGroupR = new THREE.Group();
-  legGroupR.position.set(-0.14, 0, 0.05);
-  riderGroup.add(legGroupR);
+  const poseRiderArms = () => {
+    const inverseRiderRotation = riderGroup.quaternion.clone().invert();
+    for (let index = 0; index < 2; index++) {
+      const side = index === 0 ? -1 : 1;
+      const localGrip = new THREE.Vector3(side * 0.205, 0.12, -0.02)
+        .applyQuaternion(steerAssembly.quaternion)
+        .add(steerAssembly.position)
+        .sub(riderGroup.position)
+        .applyQuaternion(inverseRiderRotation);
+      const shoulder = new THREE.Vector3(side * MOTOGP_RIDER_DIMENSIONS.shoulderWidth * 0.5, 0.455, 0.015)
+        .applyQuaternion(torsoGroup.quaternion)
+        .add(torsoGroup.position);
+      const elbow = findElbowPoint(
+        shoulder,
+        localGrip,
+        MOTOGP_RIDER_DIMENSIONS.upperArmLength,
+        MOTOGP_RIDER_DIMENSIONS.forearmLength,
+        side
+      );
+      poseLimbSegment(upperArms[index], shoulder, elbow);
+      poseLimbSegment(forearms[index], elbow, localGrip);
+      gloves[index].position.copy(localGrip);
+      gloves[index].quaternion.copy(steerAssembly.quaternion);
+      cuffs[index].position.copy(localGrip).lerp(elbow, 0.16);
+      cuffs[index].quaternion.copy(forearms[index].quaternion);
+    }
+  };
 
-  const rightThigh = new THREE.Mesh(thighGeo, suitMat);
-  rightThigh.position.set(-0.04, -0.08, 0.08);
-  rightThigh.rotation.set(0.7, -0.25, 0.2);
-  legGroupR.add(rightThigh);
+  const poseRiderLegs = (leanNorm = 0, brake = 0, speedKmh = 0) => {
+    const absLean = Math.abs(leanNorm);
+    const footOutSide = leanNorm > 0 ? 1 : -1;
+    for (let index = 0; index < 2; index++) {
+      const side = index === 0 ? -1 : 1;
+      const footOut = brake > 0.65 && speedKmh > 35 && side === footOutSide ? 1 : 0;
+      const hip = new THREE.Vector3(side * 0.12, -0.035, -0.035);
+      const thighDx = side * (0.14 + absLean * 0.10);
+      const thighDy = -0.115;
+      const thighDz = Math.sqrt(Math.max(0.01,
+        MOTOGP_RIDER_DIMENSIONS.thighLength ** 2 - thighDx ** 2 - thighDy ** 2));
+      const knee = hip.clone().add(new THREE.Vector3(thighDx, thighDy, thighDz));
+      const shinOffset = new THREE.Vector3(-side * 0.12, -0.11, 0).setZ(
+        -Math.sqrt(Math.max(0.01,
+          MOTOGP_RIDER_DIMENSIONS.shinLength ** 2 - 0.12 ** 2 - 0.11 ** 2))
+      );
+      if (footOut) shinOffset.applyAxisAngle(UP_AXIS, -side * 0.45);
+      const ankle = knee.clone().add(shinOffset);
+      const bootCenter = ankle.clone().add(new THREE.Vector3(0, -0.025, -0.075));
 
-  const rightKneePad = new THREE.Mesh(kneePadGeo, armorMat);
-  rightKneePad.position.set(-0.11, -0.13, 0.19);
-  rightKneePad.scale.set(1.25, 0.72, 0.85);
-  legGroupR.add(rightKneePad);
+      poseLimbSegment(upperLegs[index], hip, knee);
+      poseLimbSegment(lowerLegs[index], knee, ankle);
+      kneePads[index].position.copy(knee);
+      kneePads[index].position.x += side * 0.015;
+      kneeSliders[index].position.copy(kneePads[index].position);
+      kneeSliders[index].position.x += side * 0.015;
+      boots[index].position.copy(bootCenter);
+      boots[index].rotation.y = side * footOut * 0.16;
+      boots[index].rotation.x = 0.08;
+    }
+  };
 
-  const rightBoot = new THREE.Mesh(bootGeo, armorMat);
-  rightBoot.position.set(-0.04, -0.27, 0.2);
-  rightBoot.rotation.x = -0.08;
-  legGroupR.add(rightBoot);
-
-  const rightPuck = new THREE.Mesh(puckGeo, puckMat);
-  rightPuck.position.set(-0.14, -0.16, 0.18);
-  legGroupR.add(rightPuck);
+  torsoGroup.rotation.x = 0.68;
+  poseRiderArms();
+  poseRiderLegs();
 
   // Sparks particle system for knee slider dragging
   const sparkGeo = new THREE.BufferGeometry();
@@ -709,13 +930,16 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
     riderGroup,
     torsoGroup,
     headGroup,
-    legGroupL,
-    legGroupR,
+    upperArms,
+    forearms,
+    upperLegs,
+    lowerLegs,
     sparkPoints,
     team,
     isPlayer,
     currentLean: 0,
     currentPitch: 0,
+    currentTuckAngle: 0.68,
     wheelRot: 0,
 
     update(leanAngleRad, steerAngleRad, speedKmh, throttle, brake, isSparking = false) {
@@ -737,43 +961,20 @@ export function createMotoGPBike(team, isPlayer = false, tireType = 'slick') {
       this.currentPitch += (pitchTarget - this.currentPitch) * 0.15;
       this.bikeBody.rotation.x = this.currentPitch;
 
-      // 5. Rider Hang-off dynamics (rider shifts off the bike inside the corner)
-      const leanNorm = Math.max(-1, Math.min(1, leanAngleRad / 1.15)); // max 66 deg
-      this.riderGroup.position.x = leanNorm * 0.14;
-      this.riderGroup.rotation.z = leanNorm * 0.22;
+      // 5. The rider hangs off with the inside knee out, while hands stay attached to the bars.
+      const leanNorm = Math.max(-1, Math.min(1, leanAngleRad / 1.15));
+      this.riderGroup.position.x = leanNorm * 0.12;
+      this.riderGroup.rotation.z = leanNorm * 0.12;
 
-      // Inside knee slider pops out into the turn
-      if (leanNorm > 0.15) {
-        this.legGroupL.rotation.y = leanNorm * 0.7;
-        this.legGroupR.rotation.y = 0;
-      } else if (leanNorm < -0.15) {
-        this.legGroupR.rotation.y = leanNorm * 0.7;
-        this.legGroupL.rotation.y = 0;
-      } else {
-        this.legGroupL.rotation.y = 0;
-        this.legGroupR.rotation.y = 0;
-      }
-
-      // 6. Aerodynamic Tuck on straights vs Air-brake when stopping
-      if (speedKmh > 120 && throttle > 0.4) {
-        // Flat aerodynamic tuck behind windscreen
-        this.torsoGroup.rotation.x = 0.35;
-        this.torsoGroup.position.y = 0.04;
-        this.torsoGroup.position.z = 0.08;
-        this.headGroup.rotation.x = -0.3; // Look up down the track
-      } else if (brake > 0.3) {
-        // Sit up to act as air brake
-        this.torsoGroup.rotation.x = -0.25;
-        this.torsoGroup.position.y = 0.12;
-        this.torsoGroup.position.z = -0.05;
-        this.headGroup.rotation.x = 0.1;
-      } else {
-        // Normal neutral position
-        this.torsoGroup.rotation.x = 0;
-        this.torsoGroup.position.y = 0.1;
-        this.torsoGroup.position.z = 0;
-        this.headGroup.rotation.x = 0;
-      }
+      // 6. Ease between a compact aero tuck and the more upright braking posture.
+      const tuckTarget = speedKmh > 120 && throttle > 0.4
+        ? 0.92
+        : (brake > 0.3 ? 0.52 : (speedKmh > 35 ? 0.76 : 0.68));
+      this.currentTuckAngle += (tuckTarget - this.currentTuckAngle) * 0.14;
+      this.torsoGroup.rotation.x = this.currentTuckAngle;
+      this.headGroup.rotation.x = -0.22 - Math.min(0.12, speedKmh / 1800);
+      poseRiderArms();
+      poseRiderLegs(leanNorm, brake, speedKmh);
 
       // 7. Knee slider sparks when dragging knee on tarmac
       if (isSparking && Math.abs(leanNorm) > 0.7) {

@@ -13,6 +13,8 @@ export class Circuit {
 
     this.group = new THREE.Group();
     this.startLights = [];
+    this.rainPoints = null;
+    this.roadMaterial = null;
     this.curve = null;
     this.totalLength = 0;
     this.samples = [];
@@ -22,10 +24,11 @@ export class Circuit {
     this.buildTrackGeometry();
     this.buildScenery();
     this.buildStartGantry();
+    this.buildPitGarages();
     this.buildGrandstands();
     this.buildBrakeMarkers();
     this.buildSponsorBridges();
-    if (this.weather.rain) {
+    if (this.weather.rain || this.weather.variable) {
       this.buildRainSystem();
     }
   }
@@ -76,6 +79,7 @@ export class Circuit {
       roughness: this.weather.rain ? 0.25 : 0.8,
       metalness: this.weather.rain ? 0.4 : 0.05
     });
+    this.roadMaterial = roadMat;
 
     // 2. Curb Texture (Red and White alternating teeth)
     const curbTexture = this.createCurbTexture();
@@ -724,6 +728,83 @@ export class Circuit {
     this.group.add(bannerMesh);
   }
 
+  buildPitGarages() {
+    const start = this.samples[0];
+    const horizontalForward = new THREE.Vector3(start.tangent.x, 0, start.tangent.z).normalize();
+    const pitSide = new THREE.Vector3(start.binormal.x, 0, start.binormal.z).normalize();
+    const trackEdge = this.roadWidth * 0.5 + this.curbWidth + this.runoffWidth + this.gravelWidth;
+    const pitOffset = trackEdge + 13;
+    const center = start.point.clone().addScaledVector(pitSide, pitOffset);
+    const groundY = this.getTerrainHeightAt(center.x, center.z);
+    const garageRow = new THREE.Group();
+    garageRow.name = 'pit-garage-row';
+    garageRow.position.set(center.x, groundY, center.z);
+    garageRow.rotation.y = Math.atan2(horizontalForward.x, horizontalForward.z);
+    garageRow.userData.pitEntryDistance = 0;
+    garageRow.userData.sideOffset = pitOffset;
+
+    const width = 18;
+    const length = 74;
+    const wallHeight = 5.4;
+    const concrete = new THREE.MeshStandardMaterial({ color: 0x30343a, roughness: 0.86, metalness: 0.08 });
+    const roofMaterial = new THREE.MeshStandardMaterial({ color: 0x171a1e, roughness: 0.52, metalness: 0.28 });
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(width + 1.5, 0.28, length + 2), concrete);
+    floor.position.y = 0.14;
+    floor.receiveShadow = true;
+    garageRow.add(floor);
+
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(0.55, wallHeight, length), concrete);
+    backWall.position.set(-width * 0.5, wallHeight * 0.5 + 0.28, 0);
+    garageRow.add(backWall);
+    for (const z of [-length * 0.5, length * 0.5]) {
+      const endWall = new THREE.Mesh(new THREE.BoxGeometry(width, wallHeight, 0.55), concrete);
+      endWall.position.set(0, wallHeight * 0.5 + 0.28, z);
+      garageRow.add(endWall);
+    }
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(width + 1, 0.48, length + 1), roofMaterial);
+    roof.position.set(0, wallHeight + 0.52, 0);
+    roof.castShadow = true;
+    garageRow.add(roof);
+
+    const doorColors = [0xd50000, 0x1565c0, 0xffd600, 0xffffff, 0x00a86b, 0x5e35b1, 0xf57c00, 0x263238];
+    const bayCount = 8;
+    const baySpacing = (length - 4) / bayCount;
+    for (let bay = 0; bay < bayCount; bay++) {
+      const z = -length * 0.5 + 2 + baySpacing * (bay + 0.5);
+      const fascia = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.48, baySpacing - 0.3),
+        new THREE.MeshStandardMaterial({ color: doorColors[bay], roughness: 0.45, metalness: 0.22 }));
+      fascia.position.set(width * 0.5 - 0.02, wallHeight - 0.2, z);
+      garageRow.add(fascia);
+
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.7, baySpacing - 0.8), roofMaterial);
+      door.name = `pit-garage-door-${bay + 1}`;
+      door.position.set(width * 0.5 - 0.04, 2.15, z);
+      garageRow.add(door);
+      const divider = new THREE.Mesh(new THREE.BoxGeometry(0.38, wallHeight, 0.24), concrete);
+      divider.position.set(width * 0.5 - 0.08, wallHeight * 0.5 + 0.28, z + baySpacing * 0.5);
+      garageRow.add(divider);
+    }
+
+    const sign = new THREE.Mesh(
+      new THREE.PlaneGeometry(15, 1.4),
+      new THREE.MeshBasicMaterial({ map: this.createSponsorBannerTexture('MOTOGP · PIT LANE / BOX'), side: THREE.DoubleSide })
+    );
+    sign.position.set(width * 0.5 + 0.22, wallHeight + 0.95, 0);
+    sign.rotation.y = Math.PI / 2;
+    garageRow.add(sign);
+    this.group.add(garageRow);
+  }
+
+  setWeatherState(weatherState) {
+    this.weather = { ...this.weather, ...weatherState };
+    if (this.roadMaterial) {
+      this.roadMaterial.roughness = this.weather.rain ? 0.25 : 0.8;
+      this.roadMaterial.metalness = this.weather.rain ? 0.4 : 0.05;
+      this.roadMaterial.needsUpdate = true;
+    }
+    if (this.rainPoints) this.rainPoints.visible = Boolean(this.weather.rain);
+  }
+
   setStartLightsCount(count) {
     // count = 0 to 5 active red lights
     for (let i = 0; i < 5; i++) {
@@ -1010,11 +1091,12 @@ export class Circuit {
       opacity: 0.75
     });
     this.rainPoints = new THREE.Points(rainGeo, rainMat);
+    this.rainPoints.visible = Boolean(this.weather.rain);
     this.group.add(this.rainPoints);
   }
 
   updateRain(playerPos) {
-    if (!this.rainPoints) return;
+    if (!this.rainPoints || !this.weather.rain) return;
     const pos = this.rainPoints.geometry.attributes.position.array;
     for (let i = 0; i < pos.length; i += 3) {
       pos[i + 1] -= 2.2; // Fall down rapidly

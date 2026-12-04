@@ -38,7 +38,7 @@
           </button>
           <button id="btn-home-setup" class="home-setup-button" type="button">PERSONNALISER MA COURSE <span aria-hidden="true">＋</span></button>
         </div>
-        <p class="home-quick-race-note">Course rapide · Le Mans · Bagnaia #63 · 3 tours</p>
+        <p class="home-quick-race-note">Course rapide · Le Mans · Bagnaia #63 · météo imprévisible</p>
 
         <div class="home-control-hint" aria-label="Commandes rapides">
           <span><kbd>Z</kbd> GAZ</span>
@@ -53,7 +53,7 @@
           <div class="home-stat"><strong>03</strong><span>CIRCUITS</span></div>
           <div class="home-stat"><strong>08</strong><span>PILOTES</span></div>
           <div class="home-stat"><strong>355</strong><span>KM/H</span></div>
-          <div class="home-stat"><strong>03</strong><span>MODES DE JEU</span></div>
+          <div class="home-stat"><strong>04</strong><span>MODES DE JEU</span></div>
         </div>
         <div class="home-footer-note"><span class="home-footer-line"></span> LA PROCHAINE LIGNE DROITE EST À TOI</div>
       </footer>
@@ -68,6 +68,7 @@
         </div>
         <div class="menu-nav">
           <button class="nav-tab active" data-mode="grandprix">Grand Prix</button>
+          <button class="nav-tab" data-mode="warmup">Tour de chauffe</button>
           <button class="nav-tab" data-mode="timeattack">Contre-la-montre</button>
           <button class="nav-tab" data-mode="practice">Entraînement</button>
         </div>
@@ -82,18 +83,43 @@
 
         <!-- COLONNE DROITE : ECURIES & PILOTES -->
         <div class="menu-col">
-          <div class="section-title">02 / CHOIX DU PILOTE & ECURIE</div>
+          <div class="section-title section-title-with-action">
+            <span>02 / CHOIX DU PILOTE &amp; ÉCURIE</span>
+            <button id="btn-open-tryout" class="inline-action" type="button">✉ ÉCRIRE À UNE ÉCURIE</button>
+          </div>
           <div class="riders-scroll" id="menu-riders-list"></div>
         </div>
       </div>
+
+      <section class="pre-race-strip" aria-labelledby="pre-race-title">
+        <div>
+          <div id="pre-race-title" class="pre-race-kicker">AVANT-COURSE · PRÉPARATION</div>
+          <p id="pre-race-note">Avant-course : règle la moto, choisis ta position P1 et prépare tes pneus.</p>
+        </div>
+        <div class="grid-position-control">
+          <label for="grid-position-select">Position de départ</label>
+          <select id="grid-position-select" aria-describedby="grid-position-note">
+            <option value="1">P1 · Pole position</option>
+            <option value="2">P2 · 1re ligne</option>
+            <option value="3">P3 · 2e ligne</option>
+            <option value="4">P4 · 2e ligne</option>
+            <option value="5">P5 · 3e ligne</option>
+            <option value="6">P6 · 3e ligne</option>
+            <option value="7">P7 · 4e ligne</option>
+            <option value="8">P8 · 4e ligne</option>
+          </select>
+          <small id="grid-position-note">Tu t'élances en P1 sur la grille.</small>
+        </div>
+      </section>
 
       <!-- BARRE DE RÉGLAGES ET LANCEMENT -->
       <div class="menu-bottom-bar">
         <div class="settings-group">
           <div class="setting-item">
             <span>Météo :</span>
-            <div class="chip-group">
-              <button class="chip active" data-weather="sunny">Soleil</button>
+            <div class="chip-group" role="group" aria-label="Choix de la météo">
+              <button class="chip active" data-weather="changeable">Imprévisible</button>
+              <button class="chip" data-weather="sunny">Soleil</button>
               <button class="chip" data-weather="sunset">Coucher soleil</button>
               <button class="chip" data-weather="wet">Pluie</button>
             </div>
@@ -135,7 +161,7 @@
 
       <!-- GUIDE RAPIDE DES TOUCHES -->
       <div style="margin-top: 14px; font-size: 11px; color: #777; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; font-family: -apple-system, BlinkMacSystemFont, sans-serif;">
-        <div><strong>Commandes clavier :</strong> Z / W / ↑ : Gaz &bull; S / ↓ : Frein avant &bull; Q / A / ← / D / → : Pencher &bull; Espace : Frein arrière &bull; Shift : Boost KERS &bull; C : Caméra &bull; V : 1P / 3P &bull; Page ↑ / ↓ : Recul caméra &bull; J / L : Décalage latéral &bull; R : Replacer moto &bull; P / Échap : Pause &bull; M : Son</div>
+        <div><strong>Commandes clavier :</strong> Z / W / ↑ : Gaz &bull; S / ↓ : Frein avant &bull; Q / A / ← / D / → : Pencher (jusqu’à 70°, attention à la chute) &bull; Espace : Frein arrière &bull; Shift : Boost KERS &bull; B : Box (au départ/arrivée, sous 45 km/h) &bull; C : Caméra &bull; V : 1P / 3P &bull; Page ↑ / ↓ : Recul caméra &bull; J / L : Décalage latéral &bull; R : Replacer moto &bull; P / Échap : Pause &bull; M : Son</div>
         <div>Compatible <strong>Manette Xbox / PlayStation</strong> et <strong>Écran tactile mobile</strong></div>
       </div>
     </div>
@@ -162,10 +188,54 @@
     <div id="results-modal" class="modal-overlay">
       <div class="modal-content" style="max-width: 600px;">
         <h2 class="modal-title">🏁 DRAPEAU À DAMIER</h2>
+        <div class="post-race-ceremony">
+          <span aria-hidden="true">🏆</span>
+          <p id="results-message">Belle course !</p>
+        </div>
         <div class="results-table" id="results-list"></div>
-        <div class="modal-buttons" style="flex-direction: row; justify-content: center;">
-          <button class="btn-modal primary" id="btn-replay-race">Rejouer</button>
+        <div class="modal-buttons results-actions" style="flex-direction: row; justify-content: center;">
+          <button class="btn-modal primary" id="btn-celebrate" type="button">CÉLÉBRER 🎉</button>
+          <button class="btn-modal" id="btn-replay-race">Rejouer</button>
           <button class="btn-modal" id="btn-results-menu">Menu des circuits</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- DEMANDE DE TEST PILOTE : sauvegardée dans la carrière locale, sans envoi d'e-mail -->
+    <div id="tryout-modal" class="modal-overlay">
+      <div class="modal-content tryout-content">
+        <button class="modal-close" type="button" data-close-tryout aria-label="Fermer">×</button>
+        <h2 class="modal-title">DEMANDE D’ESSAI PILOTE</h2>
+        <p class="modal-intro">Écris à une écurie, par exemple Ducati, pour demander un essai. Ta lettre est enregistrée dans cette carrière sur cet appareil.</p>
+        <form id="tryout-request-form" class="tryout-form">
+          <label for="tryout-team-select">Écurie destinataire</label>
+          <select id="tryout-team-select" name="teamId" required></select>
+          <label for="tryout-letter">Ta lettre</label>
+          <textarea id="tryout-letter" name="letter" minlength="20" maxlength="500" required placeholder="Bonjour Ducati, je souhaite participer à une journée d'essai..."></textarea>
+          <button class="btn-modal primary" type="submit">ENREGISTRER MA DEMANDE</button>
+        </form>
+        <p id="tryout-status" class="form-status" aria-live="polite"></p>
+        <button class="btn-modal" type="button" data-close-tryout>Fermer</button>
+      </div>
+    </div>
+
+    <!-- GARAGE DE COURSE AU DÉPART / ARRIVÉE -->
+    <div id="garage-modal" class="modal-overlay">
+      <div class="modal-content garage-content">
+        <h2 class="modal-title">BOX · GARAGE</h2>
+        <p class="modal-intro">Arrêt au stand : change d’écurie/moto ou chausse les pneus pluie. Les slicks perdent beaucoup d’adhérence sous l’averse.</p>
+        <div class="garage-form">
+          <label for="garage-team-select">Moto / écurie</label>
+          <select id="garage-team-select"></select>
+          <label for="garage-tire-select">Pneus</label>
+          <select id="garage-tire-select">
+            <option value="slick">Slicks · piste sèche</option>
+            <option value="rain">Pneus pluie · piste mouillée</option>
+          </select>
+        </div>
+        <div class="modal-buttons garage-actions">
+          <button class="btn-modal primary" id="btn-garage-apply" type="button">CHANGER ET REPARTIR</button>
+          <button class="btn-modal" id="btn-garage-cancel" type="button">Rester dans le box</button>
         </div>
       </div>
     </div>
